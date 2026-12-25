@@ -34,3 +34,9 @@ settings.corrupt.*.json
 /settings.json
 /Configuration/
 /Logs/
+
+# Local SQLite databases and sidecar files
+*.db
+*.db-wal
+*.db-shm
+*.db-journal

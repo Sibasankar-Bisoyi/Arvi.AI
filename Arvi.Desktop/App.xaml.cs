@@ -10,6 +10,7 @@ using Arvi.Application.Services;
 using Arvi.Application.Validation;
 using Arvi.Desktop.Services;
 using Arvi.Desktop.ViewModels;
+using Arvi.Infrastructure;
 using Arvi.Infrastructure.Chat;
 using Arvi.Infrastructure.Configuration;
 using Arvi.Windows.Services;
@@ -27,6 +28,7 @@ public partial class App : System.Windows.Application
     private ApplicationLifecycleService? _lifecycle;
     private Task? _listener;
     private Task? _logMaintenance;
+    private Task? _initializeDatabase;
     private bool _cleaningUp;
     private LocalLogging? _logging;
     private GlobalExceptionHandler? _exceptions;
@@ -64,6 +66,7 @@ public partial class App : System.Windows.Application
                 services.AddSingleton<SettingsValidator>();
                 services.AddSingleton<AtomicFileWriter>();
                 services.AddSingleton<ISettingsService, JsonSettingsService>();
+                services.AddArviDatabase();
                 services.AddSingleton<ISystemThemePreference, WindowsThemeProvider>();
                 services.AddSingleton<IThemeService>(provider => new ThemeService(
                     provider.GetRequiredService<ISystemThemePreference>(), Resources, Dispatcher,
@@ -198,6 +201,8 @@ public partial class App : System.Windows.Application
 
         _runtime.CompleteStartup();
         Record(110, duration: (long)_runtime.Uptime.TotalMilliseconds);
+        if (_host is { } host)
+            _initializeDatabase = host.Services.GetRequiredService<IDatabaseInitializer>().InitializeAsync(_stopping.Token);
 
         if (_logging is { } logging && logging.ActiveSettings is { EnableFileLogging: true } preferences)
         {
@@ -263,6 +268,8 @@ public partial class App : System.Windows.Application
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 try
                 {
+                    if (_initializeDatabase is { } initialization)
+                        await ObserveShutdownAsync(initialization, timeout.Token, 0);
                     if (_logMaintenance is { } maintenance)
                         await ObserveShutdownAsync(maintenance, timeout.Token, 0);
                     if (_listener is { } listener)

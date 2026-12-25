@@ -4,7 +4,7 @@
 | --- | --- |
 | Arvi.Domain | Conversation and message entities |
 | Arvi.Application | Service contracts, settings models and validation |
-| Arvi.Infrastructure | In-memory conversations, JSON settings, file logging and diagnostics |
+| Arvi.Infrastructure | In-memory conversations, JSON settings, SQLite migrations and scoped access, file logging and diagnostics |
 | Arvi.AI | Cancellable simulated response implementation |
 | Arvi.Windows | Instance ownership, local activation, startup registration and Windows theme detection |
 | Arvi.Desktop | WPF views, ViewModels, resource dictionaries and the composition root |
@@ -16,3 +16,5 @@ Primary ownership precedes Host startup. Settings recovery and theme selection p
 Chat and Settings retain session state through their ViewModels. View templates render the active page. Chat observes its active collection only while loaded and recycles off-screen message containers. Orb animation clocks are removed when hidden, minimized, or unloaded. Theme switching replaces one dictionary while shared templates retain dynamic brush references.
 
 The tray restores the existing window. Shutdown cancels chat and IPC, disposes tray resources, stops the Host, and closes the log sink before releasing primary ownership. Forced Windows termination can interrupt cleanup.
+
+The Stage 2.1 database initializer runs off the Dispatcher after startup readiness. It gates database operations on successful migration and connection-policy verification. See [Database foundation](Database.md).

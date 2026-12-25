@@ -64,7 +64,8 @@ public sealed class LocalLogging : ILogEventSink, IDisposable
         [153] = "Window hidden to tray", [154] = "Lifecycle operation failed", [155] = "Window restored",
         [156] = "Startup registration preference committed", [157] = "Configuration unavailable",
         [160] = "Settings notification failed", [165] = "Host built", [168] = "Logging configured",
-        [169] = "Log maintenance finished",
+        [169] = "Log maintenance finished", [171] = "Database initialization completed",
+        [172] = "Database initialization unavailable",
         [158] = "Activation request rejected", [159] = "Activation connection failed"
     };
 
@@ -195,7 +196,7 @@ public sealed class LocalLogging : ILogEventSink, IDisposable
                 version is ScalarValue { Value: string text } && text.Length <= 24 && Version.TryParse(text, out var parsed))
                 Add("Version", parsed.ToString());
             template = SafeTemplate;
-            foreach (var name in new[] { "DurationMs", "SchemaVersion", "StateCode" })
+            foreach (var name in new[] { "DurationMs", "SchemaVersion", "StateCode", "DatabaseErrorCode" })
             {
                 if (entry.Properties.TryGetValue(name, out var value) && value is ScalarValue { Value: int or long } scalar)
                     Add(name, scalar.Value!);

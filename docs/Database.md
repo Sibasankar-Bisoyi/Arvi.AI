@@ -1,0 +1,63 @@
+# Stage 2.1 database foundation
+
+Arvi.AI creates a local SQLite database at `%LOCALAPPDATA%\Arvi.AI\Data\arvi.db`. The database has an EF Core migration baseline and migration bookkeeping. Stage 1 conversations remain in memory, and settings remain in JSON. Application version remains 0.1.0.
+
+## Architecture and startup
+
+- Application defines `IDatabaseInitializer` and the provider-neutral initialization result. Domain and Application have no EF Core dependency.
+- Infrastructure contains `ArviDbContext`, the SQLite options and connection interceptor, the initializer, migrations, and an internal repository operation helper.
+- Desktop registers the database foundation in the existing Generic Host. After visible startup readiness, or tray readiness for a hidden launch, the initializer schedules database work off the WPF Dispatcher. Desktop diagnostics shows the result and elapsed initialization time. Shutdown requests cancellation and observes the work within the existing shutdown budget.
+- Initialization validates the path, creates the Data directory as needed, opens a short-lived context, enables WAL, applies EF migrations, and checks the effective PRAGMAs. Concurrent initialization requests share the successful result. Failed attempts can be retried through the initializer. Repository access remains gated until initialization succeeds.
+
+## Dependencies and effective settings
+
+`Directory.Packages.props` centrally manages package versions. `Microsoft.EntityFrameworkCore.Sqlite` and design-time-only `Microsoft.EntityFrameworkCore.Design` are pinned to **10.0.16**. The repository-local `dotnet-ef` manifest uses **10.0.16**.
+
+| Setting | Default |
+| --- | --- |
+| Connection mode | `ReadWriteCreate` |
+| Pooling | Enabled |
+| Cache | Default |
+| SQLite command/default timeout | 30 seconds |
+| Initializer deadline | 60 seconds, with cooperative cancellation |
+| Journal mode | `WAL` |
+| Foreign keys | `ON` |
+| Busy timeout | 30,000 ms |
+| Synchronous | `FULL` |
+
+WAL is persistent database state set by initialization. The connection interceptor reapplies connection-local foreign-key, busy-timeout and synchronous settings on each EF open, including pooled opens. It also checks the connection target before opening.
+
+## Migrations
+
+Run these commands from the repository root in PowerShell. Choose a fresh temporary directory for each verification run.
+
+```powershell
+dotnet tool restore
+dotnet ef --version
+$database = Join-Path ([IO.Path]::GetTempPath()) ("Arvi-Migrations-" + [Guid]::NewGuid() + "\arvi.db")
+
+dotnet ef migrations list --project Arvi.Infrastructure --startup-project Arvi.Infrastructure --context ArviDbContext -- --database $database
+dotnet ef database update --project Arvi.Infrastructure --startup-project Arvi.Infrastructure --context ArviDbContext -- --database $database
+dotnet ef migrations has-pending-model-changes --project Arvi.Infrastructure --startup-project Arvi.Infrastructure --context ArviDbContext -- --database $database
+```
+
+To scaffold a future migration, use the following form after adding the intended entity mappings.
+
+```powershell
+dotnet ef migrations add YourMigrationName --project Arvi.Infrastructure --startup-project Arvi.Infrastructure --context ArviDbContext --output-dir Persistence/Migrations -- --database $database
+```
+
+The design-time factory requires an explicit absolute temporary `.db` path. Infrastructure also rejects a connection override to a different file. Apply schema changes with migrations. Keep the migration, designer, and model snapshot together in source control.
+
+## Repository conventions
+
+Future Conversation, Message, and UserSettings repository contracts belong in Application. Return materialized domain values or application DTOs. Infrastructure implementations can inject the scoped `DatabaseSession`, which uses the registered `IDbContextFactory<ArviDbContext>`. Each independent operation owns a fresh context. Pass the cancellation token through all calls and use the transaction helper for grouped writes. Save changes explicitly and materialize results before the delegate completes. Keep queries, EF types, and transactions inside Infrastructure. The helper dispatches SQLite work off the UI thread because the provider's async APIs can execute synchronous I/O.
+
+## Tests and security
+
+Run `dotnet test Arvi.AI.slnx` for all tests or pass `--filter FullyQualifiedName~DatabaseFoundationTests` for the SQLite integration suite. Tests use unique temporary profiles and clear the matching connection pools before removing database files and sidecars. They cover creation, migration history, effective PRAGMAs, context disposal, repeated and concurrent initialization, restart reuse, denied directories, lock handling, cancellation, and corrupt-file preservation.
+
+SQLite runs locally without credentials or a database server. Resolved paths reject network locations, traversal, reparse points on the target path or SQLite sidecars, and target overrides. These are path-based checks and have the same concurrent filesystem limits as Stage 1 settings. Standard SQLite does not encrypt files at rest. Use the account's filesystem protections and evaluate encryption separately before storing sensitive data. Future repositories should use LINQ or parameterized SQL for data values. The foundation's SQL consists of constant PRAGMAs and a validated integer timeout.
+
+The initializer never deletes or recreates a failed database. SQLite calls already blocked in native I/O cannot always be interrupted immediately. An abandoned EF migration lock can require operator intervention. Advanced migration recovery and backup are deferred to Stage 2.3. Business mappings and repositories remain Stage 2.2 work. [EF Core SQLite migration limitations](https://learn.microsoft.com/ef/core/providers/sqlite/limitations)
+

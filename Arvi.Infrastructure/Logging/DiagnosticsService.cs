@@ -17,7 +17,7 @@ public sealed class DiagnosticRuntime(string version)
     public void CompleteStartup() => StartupDuration = Uptime;
 }
 
-public sealed class DiagnosticsService(LocalLogging logging, DiagnosticRuntime runtime, ISettingsService settings)
+public sealed class DiagnosticsService(LocalLogging logging, DiagnosticRuntime runtime, ISettingsService settings, IDatabaseInitializer? database = null)
     : IDiagnosticsService
 {
     public string LogDirectory => logging.DirectoryPath;
@@ -53,12 +53,18 @@ public sealed class DiagnosticsService(LocalLogging logging, DiagnosticRuntime r
         var tray = runtime.TrayAvailable switch { true => "Available", false => "Unavailable", _ => "Unknown" };
         var ipc = runtime.IpcListening ? "Running" : "Unavailable";
         var loggingStatus = storageUnavailable ? "Degraded" : logging.Status;
+        var databaseResult = database?.Current;
+        var databaseUnavailable = databaseResult?.Status is DatabaseStatus.Busy or DatabaseStatus.InvalidDatabase
+            or DatabaseStatus.Unavailable or DatabaseStatus.Cancelled;
         var application = runtime.StartupDuration is null ? "Starting"
             : (loggingStatus == "Degraded" || configuration is "Unavailable" or "Unsupported version"
-               || runtime.TrayAvailable == false || !runtime.IpcListening) ? "Degraded" : "Running";
+               || runtime.TrayAvailable == false || !runtime.IpcListening || databaseUnavailable) ? "Degraded" : "Running";
         var primary = runtime.Primary == true ? "Primary instance" : "Unknown";
         var active = logging.ActiveSettings ?? new LoggingSettings();
         var health = $"Application status: {application}\nLogging status: {loggingStatus}\nConfiguration: {configuration}\nSystem tray: {tray}\nSingle instance: {primary}\nIPC listener: {ipc}\nAI Runtime: Not configured\nConversation storage: In-memory";
+        if (databaseResult is { } result)
+            health += $"\nDatabase: {result.Status} ({DiagnosticFormatting.Duration(result.Duration)})";
+
         using var process = Process.GetCurrentProcess();
         var technical = $"Application version: {runtime.Version}\n.NET runtime: {RuntimeInformation.FrameworkDescription}\nWindows version: {Environment.OSVersion.Version}\nProcess architecture: {RuntimeInformation.ProcessArchitecture}\nApplication uptime: {DiagnosticFormatting.Elapsed(runtime.Uptime)}\nStartup duration: {DiagnosticFormatting.Duration(runtime.StartupDuration)}\nWorking set: {DiagnosticFormatting.Bytes(process.WorkingSet64)}";
         var storage = $"Current level: {settings.Current.Settings.Logging.MinimumLevel}    Retention: {active.RetentionDays} days    File limit: {active.MaxRetainedFiles}\n{statistics}";
