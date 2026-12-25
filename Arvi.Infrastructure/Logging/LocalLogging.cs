@@ -65,7 +65,7 @@ public sealed class LocalLogging : ILogEventSink, IDisposable
         [156] = "Startup registration preference committed", [157] = "Configuration unavailable",
         [160] = "Settings notification failed", [165] = "Host built", [168] = "Logging configured",
         [169] = "Log maintenance finished", [171] = "Database initialization completed",
-        [172] = "Database initialization unavailable",
+        [172] = "Database initialization unavailable", [173] = "Database management operation failed",
         [158] = "Activation request rejected", [159] = "Activation connection failed"
     };
 

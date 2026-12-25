@@ -1,3 +1,6 @@
+using Arvi.Infrastructure.Persistence.Backup;
+using Arvi.Infrastructure.Persistence.Restore;
+using Arvi.Infrastructure.Persistence.Maintenance;
 using Arvi.Infrastructure.Configuration;
 using Arvi.Infrastructure.Persistence.Repositories;
 using Arvi.Infrastructure.Persistence.Services;
@@ -15,13 +18,22 @@ public static class DependencyInjection
         options.Validate();
 
         services.AddSingleton(options);
+        services.AddSingleton<DatabaseManagementHooks>();
         services.AddSingleton<DatabasePathProvider>();
         services.AddSingleton<DatabaseReadiness>();
+        services.AddSingleton<IDatabaseOperationCoordinator, DatabaseOperationCoordinator>();
+        services.AddSingleton<DatabaseBackupService>();
+        services.AddSingleton<IDatabaseBackupService>(provider => provider.GetRequiredService<DatabaseBackupService>());
+        services.AddSingleton<DatabaseRestoreService>();
+        services.AddSingleton<IDatabaseRestoreService>(provider => provider.GetRequiredService<DatabaseRestoreService>());
+        services.AddSingleton<DatabaseMaintenanceService>();
+        services.AddSingleton<IDatabaseHealthService>(provider => provider.GetRequiredService<DatabaseMaintenanceService>());
+        services.AddSingleton<IDatabaseMaintenanceService>(provider => provider.GetRequiredService<DatabaseMaintenanceService>());
         services.AddSingleton<IDatabaseInitializer, DatabaseInitializer>();
         services.AddDbContextFactory<ArviDbContext>((provider, builder) =>
         {
             var readiness = provider.GetRequiredService<DatabaseReadiness>();
-            SqliteDatabase.Configure(builder, provider.GetRequiredService<DatabasePathProvider>().Resolve(), options, readiness);
+            SqliteDatabase.Configure(builder, provider.GetRequiredService<DatabasePathProvider>().Resolve(), options, readiness, provider.GetRequiredService<IDatabaseOperationCoordinator>());
         });
         services.AddSingleton<DatabaseSession>();
         services.AddSingleton<IConversationRepository, ConversationRepository>();

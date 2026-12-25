@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using Arvi.Application.Interfaces;
 using System.Data.Common;
 using System.Globalization;
 using Microsoft.Data.Sqlite;
@@ -6,21 +8,41 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 namespace Arvi.Infrastructure.Persistence;
 
 internal sealed class SqliteConnectionInterceptor(string expectedPath, DatabaseOptions options,
-                                                  DatabaseReadiness? readiness) : DbConnectionInterceptor
+                                                  DatabaseReadiness? readiness, IDatabaseOperationCoordinator? coordinator) : DbConnectionInterceptor
 {
+    private readonly ConcurrentDictionary<DbConnection, IDisposable> _leases = new();
+    private void Release(DbConnection connection)
+    {
+        if (_leases.TryRemove(connection, out var lease)) lease.Dispose();
+    }
+    public override void ConnectionDisposed(DbConnection connection, ConnectionEndEventData eventData) => Release(connection);
+    public override Task ConnectionDisposedAsync(DbConnection connection, ConnectionEndEventData eventData)
+    { Release(connection); return Task.CompletedTask; }
+    public override void ConnectionClosed(DbConnection connection, ConnectionEndEventData eventData) => Release(connection);
+    public override Task ConnectionClosedAsync(DbConnection connection, ConnectionEndEventData eventData)
+    { Release(connection); return Task.CompletedTask; }
+    public override void ConnectionFailed(DbConnection connection, ConnectionErrorEventData eventData) => Release(connection);
+    public override Task ConnectionFailedAsync(DbConnection connection, ConnectionErrorEventData eventData,
+        CancellationToken cancellationToken = default) { Release(connection); return Task.CompletedTask; }
     public override InterceptionResult ConnectionOpening(DbConnection connection, ConnectionEventData eventData,
                                                          InterceptionResult result)
     {
-        VerifyTarget(connection);
+        if (coordinator is not null)
+            _leases[connection] = coordinator.EnterAsync(false).AsTask().GetAwaiter().GetResult();
+        try { VerifyTarget(connection); }
+        catch { Release(connection); throw; }
         return result;
     }
 
-    public override ValueTask<InterceptionResult> ConnectionOpeningAsync(DbConnection connection,
+    public override async ValueTask<InterceptionResult> ConnectionOpeningAsync(DbConnection connection,
         ConnectionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        VerifyTarget(connection);
-        return ValueTask.FromResult(result);
+        if (coordinator is not null)
+            _leases[connection] = await coordinator.EnterAsync(false, cancellationToken);
+        try { VerifyTarget(connection); }
+        catch { Release(connection); throw; }
+        return result;
     }
 
     public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData) =>
@@ -37,6 +59,8 @@ internal sealed class SqliteConnectionInterceptor(string expectedPath, DatabaseO
     private void VerifyTarget(DbConnection connection)
     {
         readiness?.RequireReady();
+        if (readiness is not null && (File.Exists(expectedPath + ".restore.json") || File.Exists(expectedPath + ".migration.json")))
+            throw new InvalidOperationException("Database recovery is pending. Restart Arvi.AI before accessing stored data.");
         var target = new SqliteConnectionStringBuilder(connection.ConnectionString);
         if (!string.Equals(expectedPath, target.DataSource,
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))

@@ -9,7 +9,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Arvi.Desktop.ViewModels;
 
-public enum SettingsCategory { General, Appearance, Chat, Runtime, Privacy, Diagnostics, About }
+public enum SettingsCategory { General, Appearance, Chat, Runtime, Privacy, Diagnostics, DataStorage, About }
 public sealed record SettingsCategoryOption(SettingsCategory Category, string Label);
 
 public sealed partial class SettingsViewModel : BaseViewModel
@@ -32,7 +32,7 @@ public sealed partial class SettingsViewModel : BaseViewModel
                              ISettingsDialogs dialogs, IDataFolderService folder, IApplicationPaths paths,
                              SettingsSaveCoordinator? saveCoordinator = null, IStartupService? startup = null,
                              DiagnosticsViewModel? diagnostics = null, ErrorDialogService? errors = null,
-                             ILogger<SettingsViewModel>? logger = null)
+                             ILogger<SettingsViewModel>? logger = null, DataStorageViewModel? dataStorage = null)
     {
         _settings = settings;
         _validator = validator;
@@ -42,6 +42,7 @@ public sealed partial class SettingsViewModel : BaseViewModel
         _saveCoordinator = saveCoordinator;
         _startup = startup;
         Diagnostics = diagnostics;
+        DataStorage = dataStorage;
         _errors = errors;
         _logger = logger;
         _editorBase = settings.Current.Settings;
@@ -58,8 +59,10 @@ public sealed partial class SettingsViewModel : BaseViewModel
         new(SettingsCategory.Runtime, "AI Runtime"),
         new(SettingsCategory.Privacy, "Privacy"),
         new(SettingsCategory.Diagnostics, "Diagnostics"),
+        new(SettingsCategory.DataStorage, "Data & Storage"),
         new(SettingsCategory.About, "About")
     ];
+    public DataStorageViewModel? DataStorage { get; }
     public DiagnosticsViewModel? Diagnostics { get; }
     public IReadOnlyList<ApplicationLogLevel> LoggingLevels { get; } = Enum.GetValues<ApplicationLogLevel>();
     public IEnumerable<int> RetentionChoices => new[] { 7, 14, 30, 60, 90, _editorBase.Logging.RetentionDays }.Distinct().Order();
@@ -79,6 +82,8 @@ public sealed partial class SettingsViewModel : BaseViewModel
     partial void OnRetentionDaysChanged(int value) => EditorChanged();
     partial void OnSelectedCategoryChanged(SettingsCategory value)
     {
+        if (value == SettingsCategory.DataStorage && DataStorage?.RefreshCommand.CanExecute(null) == true)
+            DataStorage.RefreshCommand.Execute(null);
         if (value == SettingsCategory.Diagnostics && Diagnostics?.RefreshDiagnosticsCommand.CanExecute(null) == true)
             Diagnostics.RefreshDiagnosticsCommand.Execute(null);
     }

@@ -27,6 +27,7 @@ public partial class App : System.Windows.Application
     private SingleInstanceService? _instance;
     private ApplicationLifecycleService? _lifecycle;
     private Task? _listener;
+    private Task? _automaticBackups;
     private Task? _logMaintenance;
     private Task? _initializeDatabase;
     private bool _cleaningUp;
@@ -66,7 +67,7 @@ public partial class App : System.Windows.Application
                 services.AddSingleton<SettingsValidator>();
                 services.AddSingleton<AtomicFileWriter>();
                 services.AddSqliteApplicationSettings();
-                services.AddArviDatabase();
+                services.AddArviDatabase(new Arvi.Infrastructure.Persistence.DatabaseOptions { ApplicationVersion = AppInfo.Version });
                 services.AddSingleton<ISystemThemePreference, WindowsThemeProvider>();
                 services.AddSingleton<IThemeService>(provider => new ThemeService(
                     provider.GetRequiredService<ISystemThemePreference>(), Resources, Dispatcher,
@@ -81,6 +82,8 @@ public partial class App : System.Windows.Application
                 services.AddSingleton<MemoryViewModel>();
                 services.AddSingleton<DocumentsViewModel>();
                 services.AddSingleton<SettingsViewModel>();
+                services.AddSingleton<IDataStorageDialogs, DataStorageDialogs>();
+                services.AddSingleton<DataStorageViewModel>();
 
                 services.AddSingleton<IStartupRegistry, StartupRegistry>();
                 services.AddSingleton<IStartupService, WindowsStartupService>();
@@ -200,6 +203,8 @@ public partial class App : System.Windows.Application
         if (_cleaningUp)
             return;
 
+        if (_automaticBackups is null && _host is { } host)
+            _automaticBackups = RunAutomaticBackupsAsync(host.Services.GetRequiredService<IDatabaseMaintenanceService>(), _stopping.Token);
         _runtime.CompleteStartup();
         Record(110, duration: (long)_runtime.Uptime.TotalMilliseconds);
 
@@ -225,6 +230,21 @@ public partial class App : System.Windows.Application
             });
         }
     }
+    private async Task RunAutomaticBackupsAsync(IDatabaseMaintenanceService maintenance, CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromHours(1));
+        try
+        {
+            do
+            {
+                try { await maintenance.RunAutomaticAsync(token); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                catch (Exception error) { Record(173, error, warning: true); }
+            } while (await timer.WaitForNextTickAsync(token));
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
     private bool RestoreFromActivation()
     {
         try { return _lifecycle?.Restore() == true; }
@@ -267,6 +287,9 @@ public partial class App : System.Windows.Application
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 try
                 {
+                    await ObserveShutdownAsync(host.Services.GetRequiredService<DataStorageViewModel>().StopAsync(), timeout.Token, 0);
+                    if (_automaticBackups is { } automatic)
+                        await ObserveShutdownAsync(automatic, timeout.Token, 0);
                     if (_initializeDatabase is { } initialization)
                         await ObserveShutdownAsync(initialization, timeout.Token, 0);
                     if (_logMaintenance is { } maintenance)

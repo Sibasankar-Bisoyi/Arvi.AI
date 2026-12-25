@@ -55,7 +55,7 @@ public sealed class DiagnosticsService(LocalLogging logging, DiagnosticRuntime r
         var loggingStatus = storageUnavailable ? "Degraded" : logging.Status;
         var databaseResult = database?.Current;
         var databaseUnavailable = databaseResult?.Status is DatabaseStatus.Busy or DatabaseStatus.InvalidDatabase
-            or DatabaseStatus.Unavailable or DatabaseStatus.Cancelled;
+            or DatabaseStatus.Unavailable or DatabaseStatus.Cancelled or DatabaseStatus.RecoveryRequired or DatabaseStatus.MigrationFailed;
         var application = runtime.StartupDuration is null ? "Starting"
             : (loggingStatus == "Degraded" || configuration is "Unavailable" or "Unsupported version"
                || runtime.TrayAvailable == false || !runtime.IpcListening || databaseUnavailable) ? "Degraded" : "Running";

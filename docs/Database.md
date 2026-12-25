@@ -1,4 +1,4 @@
-﻿# Stage 2.1 database foundation
+# Stage 2.1 database foundation
 
 Arvi.AI creates a local SQLite database at `%LOCALAPPDATA%\Arvi.AI\Data\arvi.db`. The database includes the Stage 2.1 baseline plus the Stage 2.2 conversation, message, and settings tables. Application version remains 0.1.0.
 
@@ -59,7 +59,7 @@ Run `dotnet test Arvi.AI.slnx` for all tests or pass `--filter FullyQualifiedNam
 
 SQLite runs locally without credentials or a database server. Resolved paths reject network locations, traversal, reparse points on the target path or SQLite sidecars, and target overrides. These are path-based checks and have the same concurrent filesystem limits as Stage 1 settings. Standard SQLite does not encrypt files at rest. Use the account's filesystem protections and evaluate encryption separately before storing sensitive data. Future repositories should use LINQ or parameterized SQL for data values. The foundation's SQL consists of constant PRAGMAs and a validated integer timeout.
 
-The initializer never deletes or recreates a failed database. SQLite calls already blocked in native I/O cannot always be interrupted immediately. An abandoned EF migration lock can require operator intervention. Advanced migration recovery and backup are deferred to Stage 2.3. [EF Core SQLite migration limitations](https://learn.microsoft.com/ef/core/providers/sqlite/limitations)
+The initializer never deletes or recreates a failed database. SQLite calls already blocked in native I/O cannot always be interrupted immediately. An abandoned EF migration lock can require operator intervention. Database management now includes backup and migration recovery. See [Database management](DatabaseManagement.md). [EF Core SQLite migration limitations](https://learn.microsoft.com/ef/core/providers/sqlite/limitations)
 
 
 ## Stage 2.2 schema and workflow
@@ -72,6 +72,6 @@ Message insertion allocates the next sequence and updates the conversation in on
 
 The settings migration reads the existing JSON using Stage 1 validation. It uses a valid backup when appropriate, retains the files, verifies reads within its transaction, and records completion atomically with the import. Existing SQLite values take precedence. Failed imports can retry, and defaults shown while settings are unavailable do not overwrite stored preferences. JSON configuration files remain legacy inputs only.
 
-SQLite stores local data without encryption at rest. Permanent deletion cascades but does not guarantee forensic erasure. No schema repair or backup workflow is included in this step.
+SQLite stores local data without encryption at rest. Permanent deletion cascades but does not guarantee forensic erasure. Backup, restore and interrupted migration recovery are provided by the Stage 2.3 management services.
 
 Validation applied `20261225155032_AddInitialDatabaseModules` to both a fresh database and an existing Stage 2.1 database. SQLite query plans used `IX_Conversations_IsArchived_UpdatedAt_Id` for recent conversations and `IX_Messages_ConversationId_SequenceNumber` for message pages. A Release integration sample completed eight concurrent assistant-message writes in 116.3 ms. This is one isolated local sample, not an end-to-end latency target.

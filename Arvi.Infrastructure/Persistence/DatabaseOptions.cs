@@ -2,6 +2,7 @@ namespace Arvi.Infrastructure.Persistence;
 
 public sealed record DatabaseOptions
 {
+    public string ApplicationVersion { get; init; } = "Unknown";
     public int CommandTimeoutSeconds { get; init; } = 30;
     public TimeSpan InitializationTimeout { get; init; } = TimeSpan.FromSeconds(60);
 

@@ -18,3 +18,5 @@ Chat and Settings retain session state through their ViewModels. View templates 
 The tray restores the existing window. Shutdown cancels chat and IPC, disposes tray resources, stops the Host, and closes the log sink before releasing primary ownership. Forced Windows termination can interrupt cleanup.
 
 The database initializer runs off the Dispatcher before loading persisted settings and applying the startup theme. It gates database operations on successful migration and connection-policy verification. See [Database foundation](Database.md).
+
+Stage 2 management adds shared connection leases and exclusive maintenance ownership through operating-system file handles. Backup catalogs and operation journals are independent of the active SQLite database. Restore completes during restart, allowing the existing startup path to reload settings and Chat state. The automatic backup loop starts after readiness and is cancelled and observed during shutdown. See [Database management](DatabaseManagement.md).

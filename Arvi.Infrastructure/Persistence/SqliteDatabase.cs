@@ -18,14 +18,14 @@ internal static class SqliteDatabase
         }.ToString();
 
     public static void Configure(DbContextOptionsBuilder builder, string path, DatabaseOptions options,
-                                 DatabaseReadiness? readiness = null)
+                                 DatabaseReadiness? readiness = null, Arvi.Application.Interfaces.IDatabaseOperationCoordinator? coordinator = null)
     {
         builder.UseSqlite(ConnectionString(path, options), sqlite =>
         {
             sqlite.MigrationsAssembly(typeof(ArviDbContext).Assembly.GetName().Name!);
             sqlite.CommandTimeout(options.CommandTimeoutSeconds);
         });
-        builder.AddInterceptors(new SqliteConnectionInterceptor(path, options, readiness));
+        builder.AddInterceptors(new SqliteConnectionInterceptor(path, options, readiness, coordinator));
     }
 }
 

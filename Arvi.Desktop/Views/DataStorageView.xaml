@@ -1,0 +1,85 @@
+<UserControl x:Class="Arvi.Desktop.Views.DataStorageView"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <StackPanel>
+  <Border Style="{StaticResource SettingsCardStyle}">
+   <StackPanel>
+    <TextBlock Text="Database status" FontSize="16" FontWeight="SemiBold"/>
+    <TextBlock Text="{Binding Health.State}" Margin="0,5">
+     <TextBlock.Style>
+      <Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryTextStyle}">
+       <Style.Triggers>
+        <DataTrigger Binding="{Binding Health.State}" Value="Healthy"><Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Health.State}" Value="RecoveryRequired"><Setter Property="Foreground" Value="{DynamicResource ErrorBrush}"/></DataTrigger>
+       </Style.Triggers>
+      </Style>
+     </TextBlock.Style>
+    </TextBlock>
+    <TextBlock Text="Local SQLite storage" Style="{StaticResource SecondaryTextStyle}"/>
+    <TextBlock Text="{Binding Health.DatabasePath}" Style="{StaticResource SecondaryTextStyle}"/>
+    <UniformGrid Columns="2" Margin="0,10">
+     <StackPanel><TextBlock Text="Database bytes" Style="{StaticResource SecondaryTextStyle}"/><TextBlock Text="{Binding Health.Size}"/></StackPanel>
+     <StackPanel><TextBlock Text="Verified backups" Style="{StaticResource SecondaryTextStyle}"/><TextBlock Text="{Binding Backups.Count}"/></StackPanel>
+     <StackPanel Margin="0,10,0,0"><TextBlock Text="Conversations" Style="{StaticResource SecondaryTextStyle}"/><TextBlock Text="{Binding Health.Conversations}"/></StackPanel>
+     <StackPanel Margin="0,10,0,0"><TextBlock Text="Messages" Style="{StaticResource SecondaryTextStyle}"/><TextBlock Text="{Binding Health.Messages}"/></StackPanel>
+    </UniformGrid>
+    <TextBlock Text="{Binding Health.LastBackupUtc, StringFormat='Last backup: {0:g}'}" Style="{StaticResource SecondaryTextStyle}"/>
+   </StackPanel>
+  </Border>
+  <Border Style="{StaticResource SettingsCardStyle}">
+   <StackPanel>
+    <TextBlock Text="Backup and recovery" FontSize="16" FontWeight="SemiBold"/>
+    <TextBlock Text="SQLite backups include your local conversations and preferences." Style="{StaticResource SecondaryTextStyle}" Margin="0,5,0,10"/>
+    <StackPanel IsEnabled="{Binding CanOperate}">
+     <HeaderedContentControl Header="Automatic backup" Style="{StaticResource SettingRowStyle}">
+      <ToggleButton IsChecked="{Binding AutomaticEnabled}" Style="{StaticResource SettingSwitchStyle}" AutomationProperties.Name="Automatic backup"/>
+     </HeaderedContentControl>
+     <HeaderedContentControl Header="Backup interval (hours)" Style="{StaticResource SettingRowStyle}">
+      <TextBox Text="{Binding IntervalHours}" Width="60" Style="{StaticResource ChatTextBoxStyle}" AutomationProperties.Name="Backup interval hours"/>
+     </HeaderedContentControl>
+     <HeaderedContentControl Header="Automatic backups to keep" Style="{StaticResource SettingRowStyle}">
+      <TextBox Text="{Binding RetainCount}" Width="60" Style="{StaticResource ChatTextBoxStyle}" AutomationProperties.Name="Automatic backup retention"/>
+     </HeaderedContentControl>
+    </StackPanel>
+    <WrapPanel>
+     <Button Content="Save backup policy" Command="{Binding SaveAutomaticPolicyCommand}" Style="{StaticResource ChatButtonStyle}" Margin="0,4,5,4"/>
+     <Button Content="Create backup" Command="{Binding CreateBackupCommand}" Style="{StaticResource ChatPrimaryButtonStyle}" Margin="0,4,5,4"/>
+     <Button Content="Restore selected backup" Command="{Binding RestoreBackupCommand}" Style="{StaticResource ChatButtonStyle}" Margin="0,4,5,4"/>
+     <Button Content="Select external backup" Command="{Binding RestoreExternalCommand}" Style="{StaticResource ChatButtonStyle}" Margin="0,4,5,4"/>
+    </WrapPanel>
+   </StackPanel>
+  </Border>
+  <Border Style="{StaticResource SettingsCardStyle}">
+   <StackPanel>
+    <TextBlock Text="Backup history" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+    <ListBox ItemsSource="{Binding Backups}" SelectedItem="{Binding SelectedBackup}" MaxHeight="220"
+      Background="{DynamicResource SidebarBackgroundBrush}" BorderThickness="0"
+      AutomationProperties.Name="Backup history">
+     <ListBox.ItemContainerStyle>
+      <Style TargetType="ListBoxItem" BasedOn="{StaticResource ConversationItemStyle}">
+       <Setter Property="AutomationProperties.Name" Value="{Binding Kind}"/>
+      </Style>
+     </ListBox.ItemContainerStyle>
+     <ListBox.ItemTemplate><DataTemplate>
+      <StackPanel><TextBlock Text="{Binding Kind}"/><TextBlock Style="{StaticResource SecondaryTextStyle}">
+       <Run Text="{Binding CreatedAtUtc, StringFormat=g}"/><Run Text=" · "/><Run Text="{Binding Size}"/><Run Text=" bytes"/>
+      </TextBlock></StackPanel>
+     </DataTemplate></ListBox.ItemTemplate>
+    </ListBox>
+    <Button Content="Delete selected backup" Command="{Binding DeleteBackupCommand}" Style="{StaticResource ChatButtonStyle}" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+   </StackPanel>
+  </Border>
+  <Border Style="{StaticResource SettingsCardStyle}">
+   <StackPanel>
+    <TextBlock Text="Database maintenance" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+    <WrapPanel>
+     <Button Content="Check database integrity" Command="{Binding CheckIntegrityCommand}" Style="{StaticResource ChatButtonStyle}" Margin="0,0,5,5"/>
+     <Button Content="Refresh storage" Command="{Binding RefreshCommand}" Style="{StaticResource ChatButtonStyle}" Margin="0,0,5,5"/>
+     <Button Content="Open database folder" Command="{Binding OpenDatabaseFolderCommand}" Style="{StaticResource ChatButtonStyle}" Margin="0,0,5,5"/>
+     <Button Content="Open backup folder" Command="{Binding OpenBackupFolderCommand}" Style="{StaticResource ChatButtonStyle}" Margin="0,0,5,5"/>
+    </WrapPanel>
+    <TextBlock Text="{Binding Status}" Style="{StaticResource SecondaryTextStyle}" AutomationProperties.LiveSetting="Polite"/>
+   </StackPanel>
+  </Border>
+ </StackPanel>
+</UserControl>

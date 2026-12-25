@@ -6,6 +6,7 @@
     xmlns:settings="clr-namespace:Arvi.Application.Models.Settings;assembly=Arvi.Application">
 
     <UserControl.Resources>
+        <DataTemplate x:Key="DataStorageSection"><local:DataStorageView DataContext="{Binding DataStorage}"/></DataTemplate>
         <BooleanToVisibilityConverter x:Key="DiagnosticsVisibility"/>
         <DataTemplate x:Key="DiagnosticsSection">
             <StackPanel>
@@ -243,6 +244,9 @@
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding SelectedCategory}" Value="{x:Static vm:SettingsCategory.Diagnostics}">
                                         <Setter Property="ContentTemplate" Value="{StaticResource DiagnosticsSection}"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding SelectedCategory}" Value="{x:Static vm:SettingsCategory.DataStorage}">
+                                        <Setter Property="ContentTemplate" Value="{StaticResource DataStorageSection}"/>
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding SelectedCategory}" Value="{x:Static vm:SettingsCategory.About}">
                                         <Setter Property="ContentTemplate" Value="{StaticResource AboutSection}"/>

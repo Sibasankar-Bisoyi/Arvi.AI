@@ -8,6 +8,8 @@ public enum DatabaseStatus
     Busy,
     InvalidDatabase,
     Unavailable,
+    RecoveryRequired,
+    MigrationFailed,
     Cancelled
 }
 
