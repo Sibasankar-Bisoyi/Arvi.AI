@@ -55,8 +55,28 @@
                 </ItemsControl>
             </Border>
 
-            <ContentControl Grid.Column="1" Content="{Binding SelectedNavigationItem.Page}"
-                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+            <DockPanel Grid.Column="1">
+                <Border DockPanel.Dock="Top" Background="{DynamicResource CardBackgroundBrush}"
+                        BorderBrush="{DynamicResource SurfaceBorderBrush}" BorderThickness="0,0,0,1" Padding="14,8">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding StartupSettingsNotice}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource ChatButtonStyle}"
+                                Content="Dismiss" Command="{Binding DismissSettingsNoticeCommand}" Margin="8,0,0,0"/>
+                        <TextBlock Style="{StaticResource SecondaryTextStyle}" VerticalAlignment="Center"
+                                   Text="{Binding StartupSettingsNotice}"/>
+                    </DockPanel>
+                </Border>
+                <ContentControl Content="{Binding SelectedNavigationItem.Page}"
+                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+            </DockPanel>
         </Grid>
     </Grid>
 </Window>

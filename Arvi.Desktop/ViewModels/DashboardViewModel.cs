@@ -4,5 +4,5 @@ public sealed class DashboardViewModel : BaseViewModel
 {
     public string ApplicationStatus => "Running";
     public string RuntimeStatus => "Not configured";
-    public string VersionText => "v0.1.0 • Desktop Foundation";
+    public string VersionText => $"v{AppInfo.Version} • {AppInfo.Stage}";
 }

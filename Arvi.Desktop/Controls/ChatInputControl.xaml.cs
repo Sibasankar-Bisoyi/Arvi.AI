@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using Arvi.Desktop.ViewModels;
 
 namespace Arvi.Desktop.Controls;
 
@@ -19,7 +20,8 @@ public partial class ChatInputControl : UserControl
 
     private void InputKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Handled || e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.None || _isComposing)
+        var sendModifier = DataContext is ChatViewModel { EnterToSend: false } ? ModifierKeys.Control : ModifierKeys.None;
+        if (e.Handled || e.Key != Key.Enter || Keyboard.Modifiers != sendModifier || _isComposing)
             return;
 
         e.Handled = true;

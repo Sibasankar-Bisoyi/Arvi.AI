@@ -37,6 +37,7 @@
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Background" Value="{DynamicResource CloseHoverBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource ActionTextBrush}"/>
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
                 <Setter Property="Opacity" Value="0.8"/>

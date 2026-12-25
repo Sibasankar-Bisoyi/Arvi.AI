@@ -14,6 +14,8 @@
                 <ResourceDictionary Source="Resources/Styles/SidebarStyles.xaml"/>
                 <ResourceDictionary Source="Resources/Styles/WindowStyles.xaml"/>
                 <ResourceDictionary Source="Resources/Styles/ChatStyles.xaml"/>
+                <ResourceDictionary Source="Resources/Styles/SettingsStyles.xaml"/>
+                <ResourceDictionary Source="Resources/Styles/SettingsStyles.xaml"/>
             </ResourceDictionary.MergedDictionaries>
 
             <DataTemplate DataType="{x:Type vm:DashboardViewModel}">

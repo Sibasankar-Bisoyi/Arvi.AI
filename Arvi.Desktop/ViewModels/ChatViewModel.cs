@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
+using System.Windows.Threading;
 using Arvi.Application.Interfaces;
+using Arvi.Application.Models.Settings;
 using Arvi.Desktop.Services;
 using Arvi.Domain.Entities;
 using Arvi.Domain.Enums;
@@ -16,19 +18,26 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
     private readonly IChatDialogs _dialogs;
     private readonly IChatClipboard _clipboard;
     private readonly ILogger<ChatViewModel> _logger;
+    private readonly ISettingsService _settings;
+    private readonly Dispatcher? _dispatcher;
+    private ChatSettings _preferences;
     private readonly ObservableCollection<ConversationItem> _conversations;
     private string _unassignedDraft = "";
     private string? _unassignedError;
     private bool _disposed;
 
     public ChatViewModel(IConversationStore store, IChatResponseService responses, IChatDialogs dialogs,
-                         IChatClipboard clipboard, ILogger<ChatViewModel> logger)
+                         IChatClipboard clipboard, ILogger<ChatViewModel> logger, ISettingsService settings)
     {
         _store = store;
         _responses = responses;
         _dialogs = dialogs;
         _clipboard = clipboard;
         _logger = logger;
+        _settings = settings;
+        _dispatcher = Dispatcher.FromThread(Thread.CurrentThread);
+        _preferences = settings.Current.Settings.Chat;
+        settings.SettingsChanged += SettingsChanged;
         _conversations = new ObservableCollection<ConversationItem>(
             store.GetConversations().Select(conversation => new ConversationItem(conversation)));
         Conversations = new ReadOnlyObservableCollection<ConversationItem>(_conversations);
@@ -48,6 +57,30 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
     public bool CanSend => !_disposed && !IsGenerating && !string.IsNullOrWhiteSpace(MessageInput);
     public string? ErrorMessage => SelectedConversation is { } row ? row.Error : _unassignedError;
     public string RuntimeStatus => "AI runtime not configured • Simulation mode";
+    public bool EnterToSend => _preferences.EnterToSend;
+    public bool ShowTimestamps => _preferences.ShowTimestamps;
+    public bool AutoScroll => _preferences.AutoScroll;
+    public string KeyboardHint => EnterToSend ? "Enter to send · Shift+Enter for a new line" : "Ctrl+Enter to send · Enter for a new line";
+
+    private void SettingsChanged(object? sender, EventArgs e)
+    {
+        if (_dispatcher is not null && !_dispatcher.CheckAccess())
+            _dispatcher.InvokeAsync(RefreshChatPreferences);
+        else
+            RefreshChatPreferences();
+    }
+
+    private void RefreshChatPreferences()
+    {
+        if (_disposed || _preferences == _settings.Current.Settings.Chat)
+            return;
+
+        _preferences = _settings.Current.Settings.Chat;
+        OnPropertyChanged(nameof(EnterToSend));
+        OnPropertyChanged(nameof(ShowTimestamps));
+        OnPropertyChanged(nameof(AutoScroll));
+        OnPropertyChanged(nameof(KeyboardHint));
+    }
 
     public string MessageInput
     {
@@ -240,6 +273,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
             return;
 
         _disposed = true;
+        _settings.SettingsChanged -= SettingsChanged;
         foreach (var row in _conversations)
             CancelResponse(row)?.Dispose();
 

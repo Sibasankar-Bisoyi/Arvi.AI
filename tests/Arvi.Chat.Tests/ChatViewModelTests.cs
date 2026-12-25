@@ -1,4 +1,6 @@
 using Arvi.Application.Interfaces;
+using Arvi.Application.Models.Settings;
+using Arvi.Chat.Tests.Settings;
 using Arvi.Desktop.Services;
 using Arvi.Desktop.ViewModels;
 using Arvi.Domain.Entities;
@@ -146,6 +148,34 @@ public sealed class ChatViewModelTests
     }
 
     [TestMethod]
+    public async Task SavedPreferencesUpdateTheLiveChatWithoutChangingMessagesDraftOrGeneration()
+    {
+        using var chat = new ChatFixture();
+        var view = chat.ViewModel;
+        view.MessageInput = "First message";
+        var sending = view.SendMessageCommand.ExecuteAsync(null);
+        view.MessageInput = "Draft";
+        var row = view.SelectedConversation;
+        var changed = chat.Settings.Current.Settings with { Chat = new ChatSettings(false, true, false) };
+        Assert.IsTrue(view.EnterToSend);
+        Assert.IsFalse(view.ShowTimestamps);
+        Assert.IsTrue(view.AutoScroll);
+
+        await chat.Settings.SaveAsync(changed);
+
+        Assert.IsFalse(view.EnterToSend);
+        Assert.IsTrue(view.ShowTimestamps);
+        Assert.IsFalse(view.AutoScroll);
+        StringAssert.Contains(view.KeyboardHint, "Ctrl+Enter");
+        Assert.AreSame(row, view.SelectedConversation);
+        Assert.AreEqual("Draft", view.MessageInput);
+        Assert.IsTrue(view.IsGenerating);
+        chat.Responses.Requests.Single().Complete("Still generating");
+        await sending;
+        Assert.AreEqual(2, view.Messages.Count);
+    }
+
+    [TestMethod]
     public async Task Shutdown_CancelsEveryPendingConversation()
     {
         using var chat = new ChatFixture();
@@ -196,10 +226,12 @@ public sealed class ChatViewModelTests
         public ControlledResponses Responses { get; } = new();
         public TestDialogs Dialogs { get; } = new();
         public TestClipboard Clipboard { get; } = new();
+        public TestSettingsService Settings { get; } = new();
         public ChatViewModel ViewModel { get; }
 
         public ChatFixture() =>
-            ViewModel = new ChatViewModel(Store, Responses, Dialogs, Clipboard, NullLogger<ChatViewModel>.Instance);
+            ViewModel = new ChatViewModel(Store, Responses, Dialogs, Clipboard,
+                                          NullLogger<ChatViewModel>.Instance, Settings);
 
         public void Dispose() => ViewModel.Dispose();
     }

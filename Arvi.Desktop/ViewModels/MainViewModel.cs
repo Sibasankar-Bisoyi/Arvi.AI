@@ -5,17 +5,29 @@ namespace Arvi.Desktop.ViewModels;
 
 public partial class MainViewModel : BaseViewModel
 {
+    private readonly SettingsViewModel _settings;
+
     [ObservableProperty]
-    private string _title = "Arvi.AI";
+    private string _title = AppInfo.Name;
 
     [ObservableProperty]
     private NavigationItem _selectedNavigationItem;
+
+    [ObservableProperty]
+    private string? _startupSettingsNotice;
 
     public IReadOnlyList<NavigationItem> NavigationItems { get; }
 
     public MainViewModel(DashboardViewModel dashboard, ChatViewModel chat, AgentsViewModel agents,
                          MemoryViewModel memory, DocumentsViewModel documents, SettingsViewModel settings)
     {
+        _settings = settings;
+        _startupSettingsNotice = settings.PersistenceNotice;
+        settings.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(SettingsViewModel.PersistenceNotice) && StartupSettingsNotice is not null)
+                StartupSettingsNotice = settings.PersistenceNotice;
+        };
         NavigationItems =
         [
             new("Dashboard", "\uE80F", dashboard),
@@ -31,11 +43,20 @@ public partial class MainViewModel : BaseViewModel
     }
 
     [RelayCommand]
-    private void Navigate(NavigationItem? item)
+    private async Task NavigateAsync(NavigationItem? item)
     {
-        if (item is not null)
+        if (item is null || ReferenceEquals(item, SelectedNavigationItem))
+            return;
+
+        if (!ReferenceEquals(SelectedNavigationItem.Page, _settings) || await _settings.TryLeaveAsync())
             SelectedNavigationItem = item;
     }
+
+    public bool HasPendingSettings => _settings.HasUnsavedChanges || _settings.IsSaving;
+    public Task<bool> ConfirmCloseAsync() => _settings.TryLeaveAsync();
+
+    [RelayCommand]
+    private void DismissSettingsNotice() => StartupSettingsNotice = null;
 
     partial void OnSelectedNavigationItemChanged(NavigationItem? oldValue, NavigationItem newValue)
     {

@@ -40,6 +40,7 @@
 
     <Style x:Key="ChatPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource ChatButtonStyle}">
         <Setter Property="Background" Value="{DynamicResource ChatActionBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource ActionTextBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
     </Style>
 
@@ -85,6 +86,43 @@
         </Setter>
     </Style>
 
+    <Style x:Key="TextMenuItemStyle" TargetType="MenuItem">
+        <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="MenuItem">
+                    <Border x:Name="Surface" Background="Transparent" Padding="10,5" CornerRadius="4">
+                        <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsHighlighted" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource NavigationHoverBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}"/>
+                            <Setter TargetName="Surface" Property="Opacity" Value="0.55"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <ContextMenu x:Key="ThemedTextMenu" ItemContainerStyle="{StaticResource TextMenuItemStyle}">
+        <ContextMenu.Template>
+            <ControlTemplate TargetType="ContextMenu">
+                <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                        BorderThickness="1" CornerRadius="6" Padding="3">
+                    <ItemsPresenter/>
+                </Border>
+            </ControlTemplate>
+        </ContextMenu.Template>
+        <MenuItem Header="Cu_t" Command="Cut" CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+        <MenuItem Header="_Copy" Command="Copy" CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+        <MenuItem Header="_Paste" Command="Paste" CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+        <MenuItem Header="Select _all" Command="SelectAll" CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+    </ContextMenu>
+
     <Style x:Key="ChatTextBoxStyle" TargetType="TextBox">
         <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
         <Setter Property="CaretBrush" Value="{DynamicResource PrimaryTextBrush}"/>
@@ -94,5 +132,6 @@
         <Setter Property="TextWrapping" Value="Wrap"/>
         <Setter Property="HorizontalScrollBarVisibility" Value="Disabled"/>
         <Setter Property="SpellCheck.IsEnabled" Value="False"/>
+        <Setter Property="ContextMenu" Value="{StaticResource ThemedTextMenu}"/>
     </Style>
 </ResourceDictionary>

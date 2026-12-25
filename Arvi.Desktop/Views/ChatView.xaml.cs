@@ -59,7 +59,7 @@ public partial class ChatView : UserControl
 
     private void MessageAdded(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (e.NewItems?[0] is ChatMessage message &&
+        if (_viewModel is { AutoScroll: true } && e.NewItems?[0] is ChatMessage message &&
             (message.Role == MessageRole.User || MessageScroll.ScrollableHeight - MessageScroll.VerticalOffset <= 48))
         {
             ScrollToLatest();

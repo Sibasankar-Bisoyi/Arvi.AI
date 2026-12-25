@@ -27,7 +27,7 @@
                          AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
                          PreviewKeyDown="InputKeyDown" LostKeyboardFocus="InputLostFocus"
                          AutomationProperties.Name="Message Arvi"
-                         AutomationProperties.HelpText="Enter sends. Shift+Enter adds a new line."/>
+                         AutomationProperties.HelpText="{Binding KeyboardHint}"/>
                 <TextBlock Text="Message Arvi..." IsHitTestVisible="False" Margin="5,5,0,0">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryTextStyle}">
@@ -42,7 +42,7 @@
                 </TextBlock>
             </Grid>
 
-            <DockPanel Grid.Row="1" LastChildFill="False">
+            <DockPanel Grid.Row="1">
                 <Button Style="{StaticResource ChatIconButtonStyle}" Content="&#xE723;"
                         AutomationProperties.Name="Attach document" IsEnabled="False"
                         ToolTipService.ShowOnDisabled="True"
@@ -73,6 +73,8 @@
                         </Button.Style>
                     </Button>
                 </Grid>
+                <TextBlock Text="{Binding KeyboardHint}" Style="{StaticResource SecondaryTextStyle}"
+                           FontSize="11" VerticalAlignment="Center" Margin="4,0,6,0"/>
             </DockPanel>
         </Grid>
     </Border>
