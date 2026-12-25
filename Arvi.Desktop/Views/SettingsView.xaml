@@ -13,14 +13,17 @@
                     <StackPanel>
                         <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Launch at Windows startup">
                             <ToggleButton Style="{StaticResource SettingSwitchStyle}" AutomationProperties.Name="Launch at Windows startup"
-                                          IsChecked="{Binding LaunchAtStartup, Mode=OneWay}" IsEnabled="False" ToolTipService.ShowOnDisabled="True"
-                                          ToolTip="Available in a future development stage."/>
+                                          IsChecked="{Binding LaunchAtStartup}" ToolTip="Start Arvi.AI in the notification area when you sign in."/>
                         </HeaderedContentControl>
                         <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Minimize to system tray">
                             <ToggleButton Style="{StaticResource SettingSwitchStyle}" AutomationProperties.Name="Minimize to system tray"
-                                          IsChecked="{Binding MinimizeToTray, Mode=OneWay}" IsEnabled="False" ToolTipService.ShowOnDisabled="True"
-                                          ToolTip="Available in a future development stage."/>
+                                          IsChecked="{Binding MinimizeToTray}" ToolTip="Keep Arvi.AI running in the background when minimized."/>
                         </HeaderedContentControl>
+                        <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Close to system tray">
+                            <ToggleButton Style="{StaticResource SettingSwitchStyle}" AutomationProperties.Name="Close to system tray"
+                                          IsChecked="{Binding CloseToTray}" ToolTip="Hide Arvi.AI instead of exiting when the window is closed."/>
+                        </HeaderedContentControl>
+                        <TextBlock Text="{Binding StartupStatus}" Style="{StaticResource SecondaryTextStyle}"/>
                     </StackPanel>
                 </Border>
                 <Border Style="{StaticResource SettingsCardStyle}">

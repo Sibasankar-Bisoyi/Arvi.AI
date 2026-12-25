@@ -9,7 +9,7 @@ public enum AppTheme
     System
 }
 
-public sealed record GeneralSettings(bool LaunchAtStartup = false, bool MinimizeToTray = false);
+public sealed record GeneralSettings(bool LaunchAtStartup = false, bool MinimizeToTray = false, bool CloseToTray = false);
 public sealed record AppearanceSettings(AppTheme Theme = AppTheme.Dark);
 public sealed record ChatSettings(bool EnterToSend = true, bool ShowTimestamps = false, bool AutoScroll = true);
 

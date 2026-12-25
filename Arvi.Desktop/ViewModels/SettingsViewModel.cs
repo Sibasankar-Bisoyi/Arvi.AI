@@ -1,6 +1,7 @@
 using Arvi.Application.Interfaces;
 using Arvi.Application.Models.Settings;
 using Arvi.Application.Validation;
+using Arvi.Application.Services;
 using Arvi.Desktop.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -17,19 +18,24 @@ public sealed partial class SettingsViewModel : BaseViewModel
     private readonly IThemeService _theme;
     private readonly ISettingsDialogs _dialogs;
     private readonly IDataFolderService _folder;
+    private readonly SettingsSaveCoordinator? _saveCoordinator;
+    private readonly IStartupService? _startup;
     private AppSettings _editorBase;
     private bool _loading;
     private bool _themeAvailable = true;
     private bool _confirmingLeave;
 
     public SettingsViewModel(ISettingsService settings, SettingsValidator validator, IThemeService theme,
-                             ISettingsDialogs dialogs, IDataFolderService folder, IApplicationPaths paths)
+                             ISettingsDialogs dialogs, IDataFolderService folder, IApplicationPaths paths,
+                             SettingsSaveCoordinator? saveCoordinator = null, IStartupService? startup = null)
     {
         _settings = settings;
         _validator = validator;
         _theme = theme;
         _dialogs = dialogs;
         _folder = folder;
+        _saveCoordinator = saveCoordinator;
+        _startup = startup;
         _editorBase = settings.Current.Settings;
         DataPath = paths.DataDirectory;
         LoadEditor(_editorBase);
@@ -50,8 +56,16 @@ public sealed partial class SettingsViewModel : BaseViewModel
     public string ApplicationVersion => AppInfo.Version;
     public string ApplicationDescription => AppInfo.Description;
     public string DevelopmentStage => AppInfo.Stage;
-    public bool LaunchAtStartup => _editorBase.General.LaunchAtStartup;
-    public bool MinimizeToTray => _editorBase.General.MinimizeToTray;
+    public string? StartupStatus => _startup?.Status;
+
+    [ObservableProperty]
+    private bool _launchAtStartup;
+
+    [ObservableProperty]
+    private bool _minimizeToTray;
+
+    [ObservableProperty]
+    private bool _closeToTray;
 
     [ObservableProperty]
     private SettingsCategory _selectedCategory;
@@ -84,6 +98,7 @@ public sealed partial class SettingsViewModel : BaseViewModel
 
     private AppSettings Candidate => _editorBase with
     {
+        General = new GeneralSettings(LaunchAtStartup, MinimizeToTray, CloseToTray),
         Appearance = new AppearanceSettings(SelectedTheme),
         Chat = new ChatSettings(EnterToSend, ShowTimestamps, AutoScroll)
     };
@@ -97,6 +112,9 @@ public sealed partial class SettingsViewModel : BaseViewModel
         EditorChanged();
     }
 
+    partial void OnLaunchAtStartupChanged(bool value) => EditorChanged();
+    partial void OnMinimizeToTrayChanged(bool value) => EditorChanged();
+    partial void OnCloseToTrayChanged(bool value) => EditorChanged();
     partial void OnEnterToSendChanged(bool value) => EditorChanged();
     partial void OnShowTimestampsChanged(bool value) => EditorChanged();
     partial void OnAutoScrollChanged(bool value) => EditorChanged();
@@ -125,7 +143,10 @@ public sealed partial class SettingsViewModel : BaseViewModel
         IsSaving = true;
         try
         {
-            await _settings.SaveAsync(Candidate);
+            if (_saveCoordinator is { } coordinator)
+                await coordinator.SaveAsync(Candidate);
+            else
+                await _settings.SaveAsync(Candidate);
             StatusMessage = "Settings saved.";
             return true;
         }
@@ -204,6 +225,9 @@ public sealed partial class SettingsViewModel : BaseViewModel
     {
         _loading = true;
         _editorBase = settings;
+        LaunchAtStartup = settings.General.LaunchAtStartup;
+        MinimizeToTray = settings.General.MinimizeToTray;
+        CloseToTray = settings.General.CloseToTray;
         SelectedTheme = settings.Appearance.Theme;
         EnterToSend = settings.Chat.EnterToSend;
         ShowTimestamps = settings.Chat.ShowTimestamps;
@@ -231,6 +255,7 @@ public sealed partial class SettingsViewModel : BaseViewModel
         OnPropertyChanged(nameof(ValidationError));
         OnPropertyChanged(nameof(PersistenceAvailable));
         OnPropertyChanged(nameof(PersistenceNotice));
+        OnPropertyChanged(nameof(StartupStatus));
         OnPropertyChanged(nameof(StorageNotice));
         UpdateCommands();
     }

@@ -9,14 +9,10 @@ namespace Arvi.Desktop;
 
 public partial class MainWindow : Window
 {
-    private readonly MainViewModel _viewModel;
-    private bool _closingConfirmed;
-    private bool _confirmingClose;
-
     public MainWindow(MainViewModel viewModel)
     {
         InitializeComponent();
-        DataContext = _viewModel = viewModel;
+        DataContext = viewModel;
         StateChanged += (_, _) => UpdateChromeInsets();
         SizeChanged += (_, _) => UpdateChromeInsets();
         LocationChanged += (_, _) => UpdateChromeInsets();
@@ -34,37 +30,6 @@ public partial class MainWindow : Window
     }
 
     private void CloseWindow(object sender, RoutedEventArgs e) => SystemCommands.CloseWindow(this);
-
-    protected override void OnClosing(CancelEventArgs e)
-    {
-        base.OnClosing(e);
-        if (e.Cancel || _closingConfirmed || !_viewModel.HasPendingSettings)
-            return;
-
-        e.Cancel = true;
-        if (!_confirmingClose)
-            Dispatcher.InvokeAsync(ConfirmCloseAsync);
-    }
-
-    private async Task ConfirmCloseAsync()
-    {
-        if (_confirmingClose)
-            return;
-
-        _confirmingClose = true;
-        try
-        {
-            if (await _viewModel.ConfirmCloseAsync())
-            {
-                _closingConfirmed = true;
-                Close();
-            }
-        }
-        finally
-        {
-            _confirmingClose = false;
-        }
-    }
 
     private void UpdateChromeInsets()
     {
