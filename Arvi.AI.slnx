@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="Arvi.AI/Arvi.AI.csproj" />
+    <Project Path="Arvi.Application/Arvi.Application.csproj" />
+    <Project Path="Arvi.Desktop/Arvi.Desktop.csproj" />
+    <Project Path="Arvi.Domain/Arvi.Domain.csproj" />
+    <Project Path="Arvi.Infrastructure/Arvi.Infrastructure.csproj" />
+    <Project Path="Arvi.Windows/Arvi.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/" />
+</Solution>

@@ -1,0 +1,21 @@
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.cache
+
+# Build output
+[Bb]in/
+[Oo]bj/
+
+# Visual Studio generated files
+*.pdb
+*.cache
+
+# User-specific files
+*.userosscache
+*.sln.docstates
+
+# Temporary files
+*.tmp
+*.log
