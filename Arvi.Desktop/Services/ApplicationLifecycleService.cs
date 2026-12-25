@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -16,9 +16,12 @@ public sealed class ApplicationLifecycleService(MainWindow window, MainViewModel
     private bool _trayAvailable;
     private bool _exitRequested;
     private bool _shuttingDown;
-    private Func<Task>? _shutdown;
+    private Func<string, Task>? _shutdown;
+    private bool _fatalPending;
 
-    public void Start(bool fromStartup, Func<Task> shutdown)
+    public bool TrayAvailable => _trayAvailable;
+
+    public void Start(bool fromStartup, Func<string, Task> shutdown)
     {
         _shutdown = shutdown;
         _trayAvailable = tray.Start(() => Post(() => Restore()), () => Post(() => NavigateAsync(newChat: true)),
@@ -40,10 +43,10 @@ public sealed class ApplicationLifecycleService(MainWindow window, MainViewModel
     private void Post(Func<Task> operation) =>
         window.Dispatcher.InvokeAsync(async () =>
         {
-            if (_shuttingDown)
+            if (_shuttingDown || _fatalPending)
                 return;
             try { await operation(); }
-            catch (Exception error) { logger.LogWarning(error, "Desktop lifecycle action failed."); }
+            catch (Exception error) { logger.LogWarning(154, error, "Desktop lifecycle action failed."); }
         });
 
     private void Post(Action operation) => Post(() =>
@@ -57,7 +60,7 @@ public sealed class ApplicationLifecycleService(MainWindow window, MainViewModel
         if (window.WindowState != WindowState.Minimized)
             _restoreState = window.WindowState;
         else if (_trayAvailable && settings.Current.Settings.General.MinimizeToTray && !_shuttingDown)
-            Post(() => { if (window.WindowState == WindowState.Minimized) window.Hide(); });
+            Post(() => { if (window.WindowState == WindowState.Minimized) HideWindow(); });
     }
 
     private void Closing(object? sender, System.ComponentModel.CancelEventArgs args)
@@ -69,14 +72,20 @@ public sealed class ApplicationLifecycleService(MainWindow window, MainViewModel
         if (_exitRequested)
             return;
         if (_trayAvailable && settings.Current.Settings.General.CloseToTray)
-            Post(() => window.Hide());
+            Post(HideWindow);
         else
-            Post(() => ExitAsync(false));
+            Post(() => ExitAsync(false, "WindowClose"));
+    }
+
+    private void HideWindow()
+    {
+        window.Hide();
+        logger.LogInformation(153, "Window hidden to tray");
     }
 
     public bool Restore()
     {
-        if (_shuttingDown)
+        if (_shuttingDown || _fatalPending)
             return false;
 
         var previousState = _restoreState;
@@ -120,7 +129,9 @@ public sealed class ApplicationLifecycleService(MainWindow window, MainViewModel
             chat.NewChatCommand.Execute(null);
     }
 
-    public async Task ExitAsync(bool sessionEnding)
+    public void BlockForFatalError() => _fatalPending = true;
+
+    public async Task ExitAsync(bool sessionEnding, string reason = "UserExit")
     {
         if (_shuttingDown || (_exitRequested && !sessionEnding))
             return;
@@ -139,7 +150,7 @@ public sealed class ApplicationLifecycleService(MainWindow window, MainViewModel
             _shuttingDown = true;
             window.Closing -= Closing;
             window.StateChanged -= StateChanged;
-            await _shutdown!();
+            await _shutdown!(reason);
         }
         finally
         {

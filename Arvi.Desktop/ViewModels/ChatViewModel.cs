@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Collections.ObjectModel;
 using System.Windows.Threading;
 using Arvi.Application.Interfaces;
@@ -38,6 +39,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         _dispatcher = Dispatcher.FromThread(Thread.CurrentThread);
         _preferences = settings.Current.Settings.Chat;
         settings.SettingsChanged += SettingsChanged;
+        _logger.LogInformation(144, "Chat service initialized");
         _conversations = new ObservableCollection<ConversationItem>(
             store.GetConversations().Select(conversation => new ConversationItem(conversation)));
         Conversations = new ReadOnlyObservableCollection<ConversationItem>(_conversations);
@@ -125,6 +127,8 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         var content = MessageInput;
         var row = SelectedConversation ?? CreateAndSelectConversation();
         using var generation = new CancellationTokenSource();
+        var operation = Guid.NewGuid();
+        var started = Stopwatch.GetTimestamp();
         row.Generation = generation;
         SetError(row, null);
         MessageInput = "";
@@ -137,23 +141,26 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
                 return;
 
             ApplySnapshot(row, context);
+            _logger.LogDebug(140, "Response started {Operation}", operation);
             var response = await _responses.GenerateResponseAsync(context, generation.Token);
 
             if (ReferenceEquals(row.Generation, generation) && !generation.IsCancellationRequested &&
                 _store.AddMessage(row.Id, MessageRole.Assistant, response) is { } completed)
             {
                 ApplySnapshot(row, completed);
+                _logger.LogInformation(141, "Response complete {Operation} {DurationMs}", operation,
+                    (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             }
         }
         catch (OperationCanceledException) when (generation.IsCancellationRequested)
         {
-            // The original user message stays in the conversation.
+            _logger.LogDebug(142, "Response cancelled {Operation}", operation);
         }
         catch (Exception exception)
         {
             if (ReferenceEquals(row.Generation, generation))
             {
-                _logger.LogWarning("Chat response failed ({ExceptionType}).", exception.GetType().Name);
+                _logger.LogWarning(143, exception, "Chat response failed {Operation}", operation);
                 SetError(row, "Arvi couldn’t generate a response. You can send another message.");
             }
         }

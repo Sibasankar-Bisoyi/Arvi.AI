@@ -27,7 +27,8 @@ public sealed class SingleInstanceService : IDisposable
 
     public bool IsPrimary => _ownsMutex;
 
-    public async Task ListenAsync(Func<CancellationToken, Task<bool>> activate, CancellationToken stopping)
+    public async Task ListenAsync(Func<CancellationToken, Task<bool>> activate, CancellationToken stopping,
+                                   Action<bool>? availability = null, Action<int>? diagnostic = null)
     {
         if (!IsPrimary)
             throw new InvalidOperationException("Only the primary instance can listen.");
@@ -38,6 +39,7 @@ public sealed class SingleInstanceService : IDisposable
             {
                 using var pipe = new NamedPipeServerStream(_name, PipeDirection.InOut, 1,
                     PipeTransmissionMode.Message, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                availability?.Invoke(true);
                 await pipe.WaitForConnectionAsync(stopping).ConfigureAwait(false);
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stopping);
                 deadline.CancelAfter(TimeSpan.FromSeconds(2));
@@ -45,11 +47,14 @@ public sealed class SingleInstanceService : IDisposable
                 var count = await pipe.ReadAsync(request, deadline.Token).ConfigureAwait(false);
                 var accepted = count == 2 && pipe.IsMessageComplete && request[0] == 1 && request[1] == 1
                     && !stopping.IsCancellationRequested && await activate(deadline.Token).ConfigureAwait(false);
+                if (!accepted) diagnostic?.Invoke(158);
                 await pipe.WriteAsync(new byte[] { accepted ? (byte)1 : (byte)0 }, deadline.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!stopping.IsCancellationRequested) { }
             catch (IOException) when (!stopping.IsCancellationRequested)
             {
+                availability?.Invoke(false);
+                diagnostic?.Invoke(159);
                 await Task.Delay(100, stopping).ConfigureAwait(false);
             }
         }

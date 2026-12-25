@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Arvi.Application.Interfaces;
 using Arvi.Application.Models.Settings;
 using Arvi.Application.Validation;
@@ -8,7 +9,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Arvi.Desktop.ViewModels;
 
-public enum SettingsCategory { General, Appearance, Chat, Runtime, Privacy, About }
+public enum SettingsCategory { General, Appearance, Chat, Runtime, Privacy, Diagnostics, About }
 public sealed record SettingsCategoryOption(SettingsCategory Category, string Label);
 
 public sealed partial class SettingsViewModel : BaseViewModel
@@ -20,6 +21,8 @@ public sealed partial class SettingsViewModel : BaseViewModel
     private readonly IDataFolderService _folder;
     private readonly SettingsSaveCoordinator? _saveCoordinator;
     private readonly IStartupService? _startup;
+    private readonly ErrorDialogService? _errors;
+    private readonly ILogger<SettingsViewModel>? _logger;
     private AppSettings _editorBase;
     private bool _loading;
     private bool _themeAvailable = true;
@@ -27,7 +30,9 @@ public sealed partial class SettingsViewModel : BaseViewModel
 
     public SettingsViewModel(ISettingsService settings, SettingsValidator validator, IThemeService theme,
                              ISettingsDialogs dialogs, IDataFolderService folder, IApplicationPaths paths,
-                             SettingsSaveCoordinator? saveCoordinator = null, IStartupService? startup = null)
+                             SettingsSaveCoordinator? saveCoordinator = null, IStartupService? startup = null,
+                             DiagnosticsViewModel? diagnostics = null, ErrorDialogService? errors = null,
+                             ILogger<SettingsViewModel>? logger = null)
     {
         _settings = settings;
         _validator = validator;
@@ -36,6 +41,9 @@ public sealed partial class SettingsViewModel : BaseViewModel
         _folder = folder;
         _saveCoordinator = saveCoordinator;
         _startup = startup;
+        Diagnostics = diagnostics;
+        _errors = errors;
+        _logger = logger;
         _editorBase = settings.Current.Settings;
         DataPath = paths.DataDirectory;
         LoadEditor(_editorBase);
@@ -49,8 +57,32 @@ public sealed partial class SettingsViewModel : BaseViewModel
         new(SettingsCategory.Chat, "Chat"),
         new(SettingsCategory.Runtime, "AI Runtime"),
         new(SettingsCategory.Privacy, "Privacy"),
+        new(SettingsCategory.Diagnostics, "Diagnostics"),
         new(SettingsCategory.About, "About")
     ];
+    public DiagnosticsViewModel? Diagnostics { get; }
+    public IReadOnlyList<ApplicationLogLevel> LoggingLevels { get; } = Enum.GetValues<ApplicationLogLevel>();
+    public IEnumerable<int> RetentionChoices => new[] { 7, 14, 30, 60, 90, _editorBase.Logging.RetentionDays }.Distinct().Order();
+    public bool RestartRequired => Diagnostics?.RequiresRestart(_settings.Current.Settings.Logging) == true;
+    public bool DetailedLogging => LoggingLevel is ApplicationLogLevel.Trace or ApplicationLogLevel.Debug;
+
+    [ObservableProperty] private bool _enableFileLogging;
+    [ObservableProperty] private ApplicationLogLevel _loggingLevel;
+    [ObservableProperty] private int _retentionDays;
+
+    partial void OnEnableFileLoggingChanged(bool value) => EditorChanged();
+    partial void OnLoggingLevelChanged(ApplicationLogLevel value)
+    {
+        OnPropertyChanged(nameof(DetailedLogging));
+        EditorChanged();
+    }
+    partial void OnRetentionDaysChanged(int value) => EditorChanged();
+    partial void OnSelectedCategoryChanged(SettingsCategory value)
+    {
+        if (value == SettingsCategory.Diagnostics && Diagnostics?.RefreshDiagnosticsCommand.CanExecute(null) == true)
+            Diagnostics.RefreshDiagnosticsCommand.Execute(null);
+    }
+
     public string DataPath { get; }
     public string ApplicationName => AppInfo.Name;
     public string ApplicationVersion => AppInfo.Version;
@@ -100,7 +132,8 @@ public sealed partial class SettingsViewModel : BaseViewModel
     {
         General = new GeneralSettings(LaunchAtStartup, MinimizeToTray, CloseToTray),
         Appearance = new AppearanceSettings(SelectedTheme),
-        Chat = new ChatSettings(EnterToSend, ShowTimestamps, AutoScroll)
+        Chat = new ChatSettings(EnterToSend, ShowTimestamps, AutoScroll),
+        Logging = _editorBase.Logging with { EnableFileLogging = EnableFileLogging, MinimumLevel = LoggingLevel, RetentionDays = RetentionDays }
     };
 
     partial void OnSelectedThemeChanged(AppTheme value)
@@ -141,18 +174,28 @@ public sealed partial class SettingsViewModel : BaseViewModel
             return false;
 
         IsSaving = true;
+        var startupChanged = _settings.Current.Settings.General.LaunchAtStartup != LaunchAtStartup;
         try
         {
             if (_saveCoordinator is { } coordinator)
                 await coordinator.SaveAsync(Candidate);
             else
                 await _settings.SaveAsync(Candidate);
-            StatusMessage = "Settings saved.";
+
+            if (startupChanged)
+                _logger?.LogInformation(156, "Startup preference committed {StateCode}", LaunchAtStartup ? 1 : 0);
+            StatusMessage = RestartRequired ? "Settings saved. Restart Arvi.AI to apply file logging changes." : "Settings saved.";
+            if (SelectedCategory == SettingsCategory.Diagnostics && Diagnostics is { } diagnostics)
+                await diagnostics.RefreshDiagnosticsCommand.ExecuteAsync(null);
             return true;
         }
         catch (SettingsPersistenceException exception)
         {
             StatusMessage = exception.Message;
+            var reference = Guid.NewGuid();
+            _logger?.LogWarning(133, exception, "Settings operation failed {Reference}", reference);
+            if (_errors?.Show("Unable to save settings", "Arvi.AI could not save your preferences. Review the settings status for details.", reference) == true)
+                SelectedCategory = SettingsCategory.Diagnostics;
             return false;
         }
         finally
@@ -232,9 +275,13 @@ public sealed partial class SettingsViewModel : BaseViewModel
         EnterToSend = settings.Chat.EnterToSend;
         ShowTimestamps = settings.Chat.ShowTimestamps;
         AutoScroll = settings.Chat.AutoScroll;
+        EnableFileLogging = settings.Logging.EnableFileLogging;
+        LoggingLevel = settings.Logging.MinimumLevel;
+        RetentionDays = settings.Logging.RetentionDays;
         _loading = false;
 
         _themeAvailable = _theme.TryApply(SelectedTheme);
+        OnPropertyChanged(nameof(RetentionChoices));
         OnPropertyChanged(nameof(LaunchAtStartup));
         OnPropertyChanged(nameof(MinimizeToTray));
         RefreshEditorState();
@@ -257,6 +304,7 @@ public sealed partial class SettingsViewModel : BaseViewModel
         OnPropertyChanged(nameof(PersistenceNotice));
         OnPropertyChanged(nameof(StartupStatus));
         OnPropertyChanged(nameof(StorageNotice));
+        OnPropertyChanged(nameof(RestartRequired));
         UpdateCommands();
     }
 

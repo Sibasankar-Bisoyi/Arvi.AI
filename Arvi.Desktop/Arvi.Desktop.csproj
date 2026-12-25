@@ -41,4 +41,7 @@
     <Using Remove="System.Drawing" />
     <Resource Include="Assets/Icons/Arvi.ico" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Serilog.Extensions.Hosting" Version="9.0.0" />
+  </ItemGroup>
 </Project>

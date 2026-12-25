@@ -44,7 +44,7 @@ public sealed class ThemeService(ISystemThemePreference system, ResourceDictiona
         }
         catch (Exception exception) when (IsRecoverable(exception))
         {
-            logger.LogWarning("Windows theme notifications are unavailable ({ErrorType}).", exception.GetType().Name);
+            logger.LogWarning(151, exception, "Windows theme notifications are unavailable");
         }
     }
 
@@ -56,7 +56,7 @@ public sealed class ThemeService(ISystemThemePreference system, ResourceDictiona
         }
         catch (Exception exception) when (IsRecoverable(exception))
         {
-            logger.LogWarning("Windows theme preference could not be read ({ErrorType}).", exception.GetType().Name);
+            logger.LogWarning(151, exception, "Windows theme preference could not be read");
             return AppTheme.Dark;
         }
     }
@@ -81,11 +81,13 @@ public sealed class ThemeService(ISystemThemePreference system, ResourceDictiona
             else
                 dictionaries[dictionaries.IndexOf(current)] = replacement;
 
+            logger.LogInformation(150, "Effective theme applied {StateCode}", (int)theme);
+
             return true;
         }
         catch (Exception exception) when (IsRecoverable(exception))
         {
-            logger.LogWarning("Theme resources could not be applied ({ErrorType}).", exception.GetType().Name);
+            logger.LogWarning(151, exception, "Theme resources could not be applied");
             return false;
         }
     }

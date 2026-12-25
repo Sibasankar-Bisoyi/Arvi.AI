@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 using System.Security;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -9,13 +9,13 @@ using Arvi.Application.Validation;
 namespace Arvi.Infrastructure.Configuration;
 
 public sealed class JsonSettingsService(IApplicationPaths paths, SettingsValidator validator,
-                                        AtomicFileWriter writer) : ISettingsService, IDisposable
+                                        AtomicFileWriter writer, ILogger<JsonSettingsService>? logger = null) : ISettingsService, IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
         AllowDuplicateProperties = false,
-        Converters = { new ThemeConverter() }
+        Converters = { new NamedEnumConverter<AppTheme>(), new NamedEnumConverter<ApplicationLogLevel>() }
     };
 
     private readonly SemaphoreSlim _gate = new(1);
@@ -49,7 +49,7 @@ public sealed class JsonSettingsService(IApplicationPaths paths, SettingsValidat
             }
             catch (Exception exception) when (IsStorageFailure(exception))
             {
-                Trace.TraceWarning("Settings initialization failed ({0}).", exception.GetType().Name);
+                logger?.LogWarning(157, exception, "Settings initialization failed");
                 _current = new(CreateDefaultSettings(), SettingsStorageStatus.Unavailable,
                     "Local settings are unavailable. Default preferences are active. Check access to the data folder.");
             }
@@ -92,10 +92,11 @@ public sealed class JsonSettingsService(IApplicationPaths paths, SettingsValidat
                 .ConfigureAwait(false);
             _current = new(settings, SettingsStorageStatus.Ready);
             _initialized = true;
+            logger?.LogInformation(134, "Configuration persisted {SchemaVersion}", settings.SchemaVersion);
         }
         catch (Exception exception) when (IsStorageFailure(exception))
         {
-            Trace.TraceWarning("Settings save failed ({0}).", exception.GetType().Name);
+            logger?.LogWarning(133, exception, "Settings save failed");
             const string message = "Settings couldn’t be saved. Check available disk space and access to the data folder, then retry.";
             _current = Current with { Status = SettingsStorageStatus.Unavailable, Notice = message };
             throw new SettingsPersistenceException(message, exception);
@@ -221,23 +222,23 @@ public sealed class JsonSettingsService(IApplicationPaths paths, SettingsValidat
             }
             catch (Exception exception)
             {
-                Trace.TraceWarning("Settings notification failed ({0}).", exception.GetType().Name);
+                logger?.LogWarning(160, exception, "Settings notification failed");
             }
         }
     }
 
     public void Dispose() => _gate.Dispose();
 
-    private sealed class ThemeConverter : JsonConverter<AppTheme>
+    private sealed class NamedEnumConverter<T> : JsonConverter<T> where T : struct, Enum
     {
-        public override AppTheme Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
             reader.TokenType == JsonTokenType.String && reader.GetString() is { } text &&
-            Enum.TryParse<AppTheme>(text, true, out var theme) &&
+            Enum.TryParse<T>(text, true, out var theme) &&
             string.Equals(theme.ToString(), text, StringComparison.OrdinalIgnoreCase) && Enum.IsDefined(theme)
                 ? theme
-                : throw new JsonException("Invalid theme value.");
+                : throw new JsonException("Invalid settings enumeration value.");
 
-        public override void Write(Utf8JsonWriter writer, AppTheme value, JsonSerializerOptions options) =>
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
             writer.WriteStringValue(value.ToString());
     }
 

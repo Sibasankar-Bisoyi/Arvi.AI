@@ -28,4 +28,5 @@ public sealed record AppSettings
 
     [JsonRequired]
     public ChatSettings Chat { get; init; } = new();
+    public LoggingSettings Logging { get; init; } = new();
 }

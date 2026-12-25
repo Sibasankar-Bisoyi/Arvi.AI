@@ -6,6 +6,61 @@
     xmlns:settings="clr-namespace:Arvi.Application.Models.Settings;assembly=Arvi.Application">
 
     <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="DiagnosticsVisibility"/>
+        <DataTemplate x:Key="DiagnosticsSection">
+            <StackPanel>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Application health" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding Diagnostics.Snapshot.Health}" Style="{StaticResource SecondaryTextStyle}" Margin="0,0,10,0"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Diagnostics.Snapshot.Runtime}" Style="{StaticResource SecondaryTextStyle}"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Logging preferences" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Enable local file logging">
+                            <ToggleButton Style="{StaticResource SettingSwitchStyle}" AutomationProperties.Name="Enable local file logging"
+                                          IsChecked="{Binding EnableFileLogging}"/>
+                        </HeaderedContentControl>
+                        <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Minimum logging level">
+                            <ComboBox ItemsSource="{Binding LoggingLevels}" SelectedItem="{Binding LoggingLevel}"
+                                      AutomationProperties.Name="Minimum logging level" MinWidth="116"/>
+                        </HeaderedContentControl>
+                        <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Log retention period (days)">
+                            <ComboBox ItemsSource="{Binding RetentionChoices}" SelectedItem="{Binding RetentionDays}"
+                                      AutomationProperties.Name="Log retention days" MinWidth="116"/>
+                        </HeaderedContentControl>
+                        <TextBlock Text="File logging and retention changes take effect after restart." Style="{StaticResource SecondaryTextStyle}"/>
+                        <TextBlock Text="Restart Arvi.AI to apply the saved file logging preferences." Style="{StaticResource SecondaryTextStyle}"
+                                   Visibility="{Binding RestartRequired, Converter={StaticResource DiagnosticsVisibility}}"/>
+                        <TextBlock Text="Detailed logging may increase local disk usage. Private conversation content is excluded from application diagnostics."
+                                   Style="{StaticResource SecondaryTextStyle}"
+                                   Visibility="{Binding DetailedLogging, Converter={StaticResource DiagnosticsVisibility}}"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Local log storage" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <TextBlock Text="{Binding Diagnostics.LogDirectory}" Style="{StaticResource SecondaryTextStyle}"/>
+                        <TextBlock Text="{Binding Diagnostics.Snapshot.Storage}" Style="{StaticResource SecondaryTextStyle}" Margin="0,5,0,6"/>
+                        <WrapPanel>
+                            <Button Style="{StaticResource ChatButtonStyle}" Content="Open Logs Folder" Command="{Binding Diagnostics.OpenLogsFolderCommand}" Margin="0,0,6,6"/>
+                            <Button Style="{StaticResource ChatButtonStyle}" Content="Copy Diagnostic Summary" Command="{Binding Diagnostics.CopyDiagnosticSummaryCommand}" Margin="0,0,6,6"/>
+                            <Button Style="{StaticResource ChatButtonStyle}" Content="Clear Archived Logs" Command="{Binding Diagnostics.ClearArchivedLogsCommand}" Margin="0,0,6,6"/>
+                            <Button Style="{StaticResource ChatButtonStyle}" Content="Refresh Diagnostics" Command="{Binding Diagnostics.RefreshDiagnosticsCommand}" Margin="0,0,6,6"/>
+                        </WrapPanel>
+                        <TextBlock Text="{Binding Diagnostics.StatusMessage}" Style="{StaticResource SecondaryTextStyle}"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
         <local:SelectedThemeConverter x:Key="SelectedTheme"/>
         <DataTemplate x:Key="GeneralSection">
             <StackPanel>
@@ -185,6 +240,9 @@
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding SelectedCategory}" Value="{x:Static vm:SettingsCategory.Privacy}">
                                         <Setter Property="ContentTemplate" Value="{StaticResource PrivacySection}"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding SelectedCategory}" Value="{x:Static vm:SettingsCategory.Diagnostics}">
+                                        <Setter Property="ContentTemplate" Value="{StaticResource DiagnosticsSection}"/>
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding SelectedCategory}" Value="{x:Static vm:SettingsCategory.About}">
                                         <Setter Property="ContentTemplate" Value="{StaticResource AboutSection}"/>

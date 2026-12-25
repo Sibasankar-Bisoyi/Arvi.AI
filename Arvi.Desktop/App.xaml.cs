@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using Arvi.Infrastructure.Logging;
+using Serilog;
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -24,6 +27,11 @@ public partial class App : System.Windows.Application
     private ApplicationLifecycleService? _lifecycle;
     private Task? _listener;
     private bool _cleaningUp;
+    private LocalLogging? _logging;
+    private GlobalExceptionHandler? _exceptions;
+    private readonly DiagnosticRuntime _runtime = new(AppInfo.Version);
+    private string _shutdownReason = "StartupFailure";
+    private ISettingsService? _settings;
 
     public App() : this(null) { }
 
@@ -35,6 +43,8 @@ public partial class App : System.Windows.Application
 
     private IHost BuildHost() =>
         Host.CreateDefaultBuilder()
+            .ConfigureLogging(logging => logging.ClearProviders())
+            .UseSerilog(_logging!.Logger, dispose: false)
             .ConfigureServices((context, services) =>
             {
                 services.AddSingleton<IConversationStore, InMemoryConversationStore>();
@@ -44,6 +54,12 @@ public partial class App : System.Windows.Application
                 services.AddSingleton<ISettingsDialogs>(provider => provider.GetRequiredService<DialogService>());
                 services.AddSingleton<IChatClipboard, ClipboardService>();
                 services.AddSingleton<IApplicationPaths>(_ => _paths ?? new ApplicationPathProvider());
+                services.AddSingleton(_logging!);
+                services.AddSingleton(_runtime);
+                services.AddSingleton<IDiagnosticsService, DiagnosticsService>();
+                services.AddSingleton<DiagnosticsViewModel>();
+                services.AddSingleton<ErrorDialogService>();
+                services.AddSingleton<GlobalExceptionHandler>();
                 services.AddSingleton<SettingsValidator>();
                 services.AddSingleton<AtomicFileWriter>();
                 services.AddSingleton<ISettingsService, JsonSettingsService>();
@@ -76,9 +92,14 @@ public partial class App : System.Windows.Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        using var process = Process.GetCurrentProcess();
+        _logging = new LocalLogging(_paths ?? new ApplicationPathProvider(), process.SessionId);
+        Record(100);
         var startup = e.Args is ["--startup"];
+        Record(101, state: startup ? 1 : 0);
         if (!startup && e.Args.Length != 0)
         {
+            Record(114, warning: true);
             Shutdown(2);
             return;
         }
@@ -88,28 +109,72 @@ public partial class App : System.Windows.Application
             _instance = _instanceId is null ? new SingleInstanceService() : new SingleInstanceService(_instanceId);
             if (!_instance.IsPrimary)
             {
-                if (!startup && !await _instance.ActivatePrimaryAsync())
+                var activated = startup || await _instance.ActivatePrimaryAsync();
+                Record(111, state: activated ? 1 : 0, warning: !activated);
+                if (!activated)
                     MessageBox.Show("Arvi.AI is already running but could not be opened.", "Arvi.AI");
                 await FinishAsync();
                 return;
             }
 
+            _runtime.Primary = true;
+            Record(102);
             _host = BuildHost();
+            _exceptions = _host.Services.GetRequiredService<GlobalExceptionHandler>();
+            _exceptions.Attach(this, async () =>
+            {
+                _shutdownReason = "FatalError";
+                if (_lifecycle is { } lifecycle)
+                    await lifecycle.ExitAsync(true, "FatalError");
+                else
+                    await FinishAsync();
+            }, () => _lifecycle?.BlockForFatalError());
+            Record(106);
             await _host.StartAsync(_stopping.Token);
-            var settings = _host.Services.GetRequiredService<ISettingsService>();
+            Record(103);
+            var settings = _settings = _host.Services.GetRequiredService<ISettingsService>();
             await settings.InitializeAsync(_stopping.Token);
-            _host.Services.GetRequiredService<IThemeService>().TryApply(settings.Current.Settings.Appearance.Theme);
+            Record(104, state: (int)settings.Current.Status);
+            if (settings.Current.Status == SettingsStorageStatus.Recovered) Record(136);
+            if (settings.Current.Status is SettingsStorageStatus.Unavailable or SettingsStorageStatus.UnsupportedVersion)
+                Record(157, state: (int)settings.Current.Status, warning: true);
+            await Task.Run(() =>
+            {
+                _logging.Configure(settings.Current.Settings.Logging);
+                if (settings.Current.Settings.Logging.EnableFileLogging)
+                {
+                    try { _logging.ClearArchived(DateTimeOffset.UtcNow.AddDays(-settings.Current.Settings.Logging.RetentionDays),
+                        settings.Current.Settings.Logging.MaxRetainedFiles); }
+                    catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException) { Record(157, error); }
+                }
+            });
+            settings.SettingsChanged += LoggingPreferencesChanged;
+            var themeApplied = _host.Services.GetRequiredService<IThemeService>().TryApply(settings.Current.Settings.Appearance.Theme);
+            Record(105, state: themeApplied ? 1 : 0, warning: !themeApplied);
 
             MainWindow = _host.Services.GetRequiredService<MainWindow>();
             _lifecycle = _host.Services.GetRequiredService<ApplicationLifecycleService>();
-            _lifecycle.Start(startup, FinishAsync);
+            _lifecycle.Start(startup, reason =>
+            {
+                _shutdownReason = reason;
+                return FinishAsync();
+            });
+            _runtime.TrayAvailable = _lifecycle.TrayAvailable;
+            Record(_lifecycle.TrayAvailable ? 108 : 152, warning: !_lifecycle.TrayAvailable);
+            Record(109);
+            _shutdownReason = "UserExit";
             _listener = _instance.ListenAsync(token => Dispatcher.InvokeAsync(
-                RestoreFromActivation, System.Windows.Threading.DispatcherPriority.Normal, token).Task, _stopping.Token);
+                RestoreFromActivation, System.Windows.Threading.DispatcherPriority.Normal, token).Task, _stopping.Token,
+                running => _runtime.IpcListening = running,
+                reason => Record(reason, warning: true));
+            Record(107, state: _runtime.IpcListening ? 1 : 0);
+            _runtime.CompleteStartup();
+            Record(110, duration: (long)_runtime.Uptime.TotalMilliseconds);
         }
         catch (OperationCanceledException) when (_cleaningUp) { }
         catch (Exception error)
         {
-            System.Diagnostics.Trace.TraceError("Arvi.AI startup failed: {0}", error.GetType().Name);
+            Record(112, error, critical: true);
             if (!_cleaningUp)
                 MessageBox.Show("Arvi.AI could not start. Check that the application is installed correctly and try again.", "Arvi.AI");
             await FinishAsync();
@@ -121,7 +186,7 @@ public partial class App : System.Windows.Application
         try { return _lifecycle?.Restore() == true; }
         catch (Exception error)
         {
-            System.Diagnostics.Trace.TraceWarning("Arvi.AI activation failed: {0}", error.GetType().Name);
+            Record(113, error, warning: true);
             return false;
         }
     }
@@ -130,7 +195,10 @@ public partial class App : System.Windows.Application
     {
         base.OnSessionEnding(e);
         if (!e.Cancel)
-            _ = _lifecycle?.ExitAsync(true) ?? FinishAsync();
+        {
+            _shutdownReason = "WindowsSessionEnding";
+            _ = _lifecycle?.ExitAsync(true, "WindowsSessionEnding") ?? FinishAsync();
+        }
     }
 
     private async Task FinishAsync()
@@ -138,55 +206,88 @@ public partial class App : System.Windows.Application
         if (_cleaningUp)
             return;
         _cleaningUp = true;
+        var started = Stopwatch.GetTimestamp();
+        var reason = _shutdownReason switch { "UserExit" => 1, "WindowsSessionEnding" => 2, "FatalError" => 3, "WindowClose" => 5, _ => 4 };
+        Record(120, state: reason);
+        if (_settings is not null)
+            _settings.SettingsChanged -= LoggingPreferencesChanged;
         try
         {
             Cleanup(() => _stopping.Cancel());
             if (_host is { } host)
             {
-                Cleanup(() => host.Services.GetService<ChatViewModel>()?.Dispose());
-                Cleanup(() => host.Services.GetService<SystemTrayService>()?.Dispose());
+                Cleanup(() => host.Services.GetService<ChatViewModel>()?.Dispose(), 121);
+                Cleanup(() => host.Services.GetService<SystemTrayService>()?.Dispose(), 122);
                 if (host.Services.GetService<IThemeService>() is IDisposable theme)
                     Cleanup(theme.Dispose);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 try
                 {
                     if (_listener is { } listener)
-                        await ObserveShutdownAsync(listener, timeout.Token);
-                    await ObserveShutdownAsync(host.StopAsync(timeout.Token), timeout.Token);
+                        await ObserveShutdownAsync(listener, timeout.Token, 123);
+                    await ObserveShutdownAsync(host.StopAsync(timeout.Token), timeout.Token, 124);
                 }
                 finally
                 {
-                    await ObserveShutdownAsync(Task.Run(host.Dispose), timeout.Token);
+                    await ObserveShutdownAsync(Task.Run(host.Dispose), timeout.Token, 125);
                     _host = null;
                 }
             }
         }
         finally
         {
+            Cleanup(() => _exceptions?.Dispose(), 128);
+            Record(126, duration: (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            Cleanup(CloseLogging);
             Cleanup(() => _instance?.Dispose());
             _instance = null;
             Shutdown();
         }
     }
 
-    private static async Task ObserveShutdownAsync(Task operation, CancellationToken timeout)
+    private async Task ObserveShutdownAsync(Task operation, CancellationToken timeout, int completionEvent)
     {
-        try { await operation.WaitAsync(timeout); }
+        try { await operation.WaitAsync(timeout); Record(completionEvent); }
+        catch (OperationCanceledException) when (operation.IsCanceled) { Record(completionEvent); }
         catch (Exception error)
         {
-            System.Diagnostics.Trace.TraceWarning("Arvi.AI shutdown operation: {0}", error.GetType().Name);
+            Record(127, error, warning: true, state: completionEvent);
             if (!operation.IsCompleted)
                 _ = operation.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted);
         }
     }
 
-    private static void Cleanup(Action action)
+    private void Cleanup(Action action, int completionEvent = 0)
     {
-        try { action(); }
+        try { action(); if (completionEvent != 0) Record(completionEvent); }
         catch (Exception error)
         {
-            System.Diagnostics.Trace.TraceWarning("Arvi.AI cleanup failed: {0}", error.GetType().Name);
+            Record(127, error, warning: true, state: completionEvent);
         }
+    }
+
+    private void LoggingPreferencesChanged(object? sender, EventArgs args)
+    {
+        if (_settings is { } settings)
+            _logging?.SetLevel(settings.Current.Settings.Logging.MinimumLevel);
+        Record(135);
+    }
+
+    private void Record(int id, Exception? error = null, bool warning = false, bool critical = false,
+                        long duration = 0, int state = 0)
+    {
+        _logging?.Logger.ForContext("EventId", id).ForContext("Version", AppInfo.Version).ForContext("DurationMs", duration).ForContext("StateCode", state)
+            .Write(critical ? Serilog.Events.LogEventLevel.Fatal : warning ? Serilog.Events.LogEventLevel.Warning :
+                   Serilog.Events.LogEventLevel.Information, error, "Application lifecycle event");
+    }
+
+    private void CloseLogging()
+    {
+        if (_logging is not { } logging)
+            return;
+        _logging = null;
+        try { logging.Dispose(); }
+        finally { logging.Logger.Dispose(); }
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -194,6 +295,8 @@ public partial class App : System.Windows.Application
         Cleanup(() => _stopping.Cancel());
         Cleanup(() => _host?.Services.GetService<SystemTrayService>()?.Dispose());
         Cleanup(() => _instance?.Dispose());
+        _exceptions?.Dispose();
+        Cleanup(CloseLogging);
         _stopping.Dispose();
         base.OnExit(e);
     }
