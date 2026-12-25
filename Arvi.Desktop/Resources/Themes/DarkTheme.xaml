@@ -1,0 +1,37 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#11151D"/>
+    <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#181B25"/>
+    <SolidColorBrush x:Key="TitleBarBackgroundBrush" Color="#222631"/>
+    <SolidColorBrush x:Key="CardBackgroundBrush" Color="#222631"/>
+    <SolidColorBrush x:Key="SurfaceBorderBrush" Color="#303646"/>
+    <SolidColorBrush x:Key="NavigationHoverBrush" Color="#272E40"/>
+    <SolidColorBrush x:Key="NavigationSelectedBrush" Color="#343E56"/>
+    <SolidColorBrush x:Key="PrimaryTextBrush" Color="#F1F3F8"/>
+    <SolidColorBrush x:Key="SecondaryTextBrush" Color="#A0A8B8"/>
+    <SolidColorBrush x:Key="SuccessBrush" Color="#4ADE80"/>
+    <SolidColorBrush x:Key="AccentBrush" Color="#6366F1"/>
+    <SolidColorBrush x:Key="CloseHoverBrush" Color="#C42B39"/>
+
+    <SolidColorBrush x:Key="OrbRingBrush" Color="#6D72FB"/>
+    <SolidColorBrush x:Key="OrbInnerRingBrush" Color="#92A6FF"/>
+    <RadialGradientBrush x:Key="OrbHaloBrush">
+        <GradientStop Color="#745C62FF" Offset="0"/>
+        <GradientStop Color="#405C62FF" Offset="0.54"/>
+        <GradientStop Color="#005C62FF" Offset="1"/>
+    </RadialGradientBrush>
+    <RadialGradientBrush x:Key="OrbBodyBrush" GradientOrigin="0.46,0.42">
+        <GradientStop Color="#354EB7" Offset="0"/>
+        <GradientStop Color="#292975" Offset="0.65"/>
+        <GradientStop Color="#332464" Offset="0.86"/>
+        <GradientStop Color="#5E4EC8" Offset="1"/>
+    </RadialGradientBrush>
+    <RadialGradientBrush x:Key="OrbCoreBrush">
+        <GradientStop Color="#ECFFFF" Offset="0"/>
+        <GradientStop Color="#84F8FF" Offset="0.14"/>
+        <GradientStop Color="#35CFFF" Offset="0.30"/>
+        <GradientStop Color="#426DFF" Offset="0.54"/>
+        <GradientStop Color="#00426DFF" Offset="1"/>
+    </RadialGradientBrush>
+</ResourceDictionary>

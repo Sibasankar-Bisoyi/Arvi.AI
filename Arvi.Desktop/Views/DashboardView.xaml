@@ -1,0 +1,36 @@
+<UserControl x:Class="Arvi.Desktop.Views.DashboardView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="clr-namespace:Arvi.Desktop.Controls">
+
+    <Grid Style="{StaticResource PageLayoutStyle}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel>
+            <TextBlock Text="Welcome to Arvi.AI" Style="{StaticResource PageHeadingStyle}"/>
+            <TextBlock Text="Your personal desktop assistant" Style="{StaticResource PageSubtitleStyle}"/>
+        </StackPanel>
+
+        <Grid Grid.Row="1" Margin="0,27,0,0" MaxWidth="540" HorizontalAlignment="Left">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MinWidth="230"/>
+                <ColumnDefinition Width="16"/>
+                <ColumnDefinition Width="*" MinWidth="230"/>
+            </Grid.ColumnDefinitions>
+            <controls:StatusCard Title="Application status" Status="{Binding ApplicationStatus}"
+                                 ShowIndicator="True" IndicatorBrush="{DynamicResource SuccessBrush}"/>
+            <controls:StatusCard Grid.Column="2" Title="AI Runtime" Status="{Binding RuntimeStatus}"/>
+        </Grid>
+
+        <controls:AIOrb Grid.Row="2" Width="232" MaxHeight="248" Margin="0,14,6,0"
+                        HorizontalAlignment="Right" VerticalAlignment="Bottom"/>
+
+        <TextBlock Grid.Row="3" Style="{StaticResource SecondaryTextStyle}" FontSize="13"
+                   Text="{Binding VersionText}"/>
+    </Grid>
+</UserControl>

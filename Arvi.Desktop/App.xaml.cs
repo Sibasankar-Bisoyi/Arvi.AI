@@ -16,6 +16,12 @@ public partial class App : System.Windows.Application
             {
                 // Register ViewModels
                 services.AddSingleton<MainViewModel>();
+                services.AddSingleton<DashboardViewModel>();
+                services.AddSingleton<ChatViewModel>();
+                services.AddSingleton<AgentsViewModel>();
+                services.AddSingleton<MemoryViewModel>();
+                services.AddSingleton<DocumentsViewModel>();
+                services.AddSingleton<SettingsViewModel>();
 
                 // Register Windows
                 services.AddSingleton<MainWindow>();

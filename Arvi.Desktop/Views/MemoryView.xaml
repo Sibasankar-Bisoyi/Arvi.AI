@@ -1,0 +1,11 @@
+<UserControl x:Class="Arvi.Desktop.Views.MemoryView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid Style="{StaticResource PageLayoutStyle}">
+        <StackPanel>
+            <TextBlock Text="{Binding Title}" Style="{StaticResource PageHeadingStyle}"/>
+            <TextBlock Text="Coming soon" Style="{StaticResource PageSubtitleStyle}"/>
+        </StackPanel>
+    </Grid>
+</UserControl>

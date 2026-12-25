@@ -1,10 +1,57 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 
-namespace Arvi.Desktop.ViewModels
+namespace Arvi.Desktop.ViewModels;
+
+public partial class MainViewModel : BaseViewModel
 {
-    public partial class MainViewModel : BaseViewModel
+    [ObservableProperty]
+    private string _title = "Arvi.AI";
+
+    [ObservableProperty]
+    private NavigationItem _selectedNavigationItem;
+
+    public IReadOnlyList<NavigationItem> NavigationItems { get; }
+
+    public MainViewModel(DashboardViewModel dashboard, ChatViewModel chat, AgentsViewModel agents,
+                         MemoryViewModel memory, DocumentsViewModel documents, SettingsViewModel settings)
     {
-        [ObservableProperty]
-        private string _title = "Arvi.AI";
+        NavigationItems =
+        [
+            new("Dashboard", "\uE80F", dashboard),
+            new("Chat", "\uE8BD", chat),
+            new("Agents", "\uE716", agents),
+            new("Memory", "\uE950", memory),
+            new("Documents", "\uE8A5", documents),
+            new("Settings", "\uE713", settings)
+        ];
+
+        _selectedNavigationItem = NavigationItems[0];
+        _selectedNavigationItem.IsSelected = true;
     }
+
+    [RelayCommand]
+    private void Navigate(NavigationItem? item)
+    {
+        if (item is not null)
+            SelectedNavigationItem = item;
+    }
+
+    partial void OnSelectedNavigationItemChanged(NavigationItem? oldValue, NavigationItem newValue)
+    {
+        if (oldValue is not null)
+            oldValue.IsSelected = false;
+
+        newValue.IsSelected = true;
+    }
+}
+
+public sealed partial class NavigationItem(string label, string icon, BaseViewModel page) : ObservableObject
+{
+    [ObservableProperty]
+    private bool _isSelected;
+
+    public string Label { get; } = label;
+    public string Icon { get; } = icon;
+    public BaseViewModel Page { get; } = page;
 }
