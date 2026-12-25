@@ -34,8 +34,8 @@ public sealed class DiagnosticsService(LocalLogging logging, DiagnosticRuntime r
         try
         {
             var files = logging.ListFiles();
-            var latest = files.Count == 0 ? "None" : files.Max(file => file.LastWriteTime).ToString("g");
-            statistics = $"Log files: {files.Count}    Total size: {files.Sum(file => file.Length) / 1024d:N1} KiB\nMost recent log activity: {latest}";
+            var latest = files.Count == 0 ? "None" : files.Max(file => file.LastWriteTime).ToString("dd MMM yyyy, HH:mm:ss");
+            statistics = $"Log files: {files.Count}    Total size: {DiagnosticFormatting.Bytes(files.Sum(file => file.Length))}\nMost recent log activity: {latest}";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
@@ -60,7 +60,7 @@ public sealed class DiagnosticsService(LocalLogging logging, DiagnosticRuntime r
         var active = logging.ActiveSettings ?? new LoggingSettings();
         var health = $"Application status: {application}\nLogging status: {loggingStatus}\nConfiguration: {configuration}\nSystem tray: {tray}\nSingle instance: {primary}\nIPC listener: {ipc}\nAI Runtime: Not configured\nConversation storage: In-memory";
         using var process = Process.GetCurrentProcess();
-        var technical = $"Application version: {runtime.Version}\n.NET runtime: {RuntimeInformation.FrameworkDescription}\nWindows version: {Environment.OSVersion.Version}\nProcess architecture: {RuntimeInformation.ProcessArchitecture}\nApplication uptime: {runtime.Uptime:c}\nStartup duration: {runtime.StartupDuration?.TotalMilliseconds:F0} ms\nWorking Set: {process.WorkingSet64 / (1024d * 1024d):N1} MiB";
+        var technical = $"Application version: {runtime.Version}\n.NET runtime: {RuntimeInformation.FrameworkDescription}\nWindows version: {Environment.OSVersion.Version}\nProcess architecture: {RuntimeInformation.ProcessArchitecture}\nApplication uptime: {DiagnosticFormatting.Elapsed(runtime.Uptime)}\nStartup duration: {DiagnosticFormatting.Duration(runtime.StartupDuration)}\nWorking set: {DiagnosticFormatting.Bytes(process.WorkingSet64)}";
         var storage = $"Current level: {settings.Current.Settings.Logging.MinimumLevel}    Retention: {active.RetentionDays} days    File limit: {active.MaxRetainedFiles}\n{statistics}";
         return new(health, technical, storage, $"Arvi.AI Diagnostic Summary\n\n{health}\n\n{technical}\n\n{storage}");
     }

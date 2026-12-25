@@ -57,10 +57,12 @@ public partial class ChatView : UserControl
         }
     }
 
+    private ScrollViewer? MessageScroll => MessageList.Template.FindName("MessageScroll", MessageList) as ScrollViewer;
+
     private void MessageAdded(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (_viewModel is { AutoScroll: true } && e.NewItems?[0] is ChatMessage message &&
-            (message.Role == MessageRole.User || MessageScroll.ScrollableHeight - MessageScroll.VerticalOffset <= 48))
+            (message.Role == MessageRole.User || MessageScroll is { } scroll && scroll.ScrollableHeight - scroll.VerticalOffset <= 48))
         {
             ScrollToLatest();
         }
@@ -72,7 +74,10 @@ public partial class ChatView : UserControl
         Dispatcher.InvokeAsync(() =>
         {
             if (IsLoaded && ReferenceEquals(_messages, conversation))
-                MessageScroll.ScrollToEnd();
+            {
+                MessageList.ApplyTemplate();
+                MessageScroll?.ScrollToEnd();
+            }
         }, DispatcherPriority.Loaded);
     }
 }

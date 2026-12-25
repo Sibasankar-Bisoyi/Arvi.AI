@@ -1,0 +1,18 @@
+# Architecture
+
+| Project | Responsibility |
+| --- | --- |
+| Arvi.Domain | Conversation and message entities |
+| Arvi.Application | Service contracts, settings models and validation |
+| Arvi.Infrastructure | In-memory conversations, JSON settings, file logging and diagnostics |
+| Arvi.AI | Cancellable simulated response implementation |
+| Arvi.Windows | Instance ownership, local activation, startup registration and Windows theme detection |
+| Arvi.Desktop | WPF views, ViewModels, resource dictionaries and the composition root |
+
+The desktop composes application contracts with their implementations through the Generic Host. Application and domain code have no WPF dependencies. Local inference can implement `IChatResponseService` without changing the Chat view. A real engine will need its own resource and privacy review.
+
+Primary ownership precedes Host startup. Settings recovery and theme selection precede the first window. Normal visible startup reports readiness at WPF's first ContentRendered event. An intentionally hidden startup records readiness after tray and activation initialization. Archive maintenance runs after readiness, and shutdown observes the scheduled task within the existing cleanup budget.
+
+Chat and Settings retain session state through their ViewModels. View templates render the active page. Chat observes its active collection only while loaded and recycles off-screen message containers. Orb animation clocks are removed when hidden, minimized, or unloaded. Theme switching replaces one dictionary while shared templates retain dynamic brush references.
+
+The tray restores the existing window. Shutdown cancels chat and IPC, disposes tray resources, stops the Host, and closes the log sink before releasing primary ownership. Forced Windows termination can interrupt cleanup.

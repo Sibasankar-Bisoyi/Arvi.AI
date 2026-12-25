@@ -138,10 +138,14 @@ public sealed class JsonSettingsService(IApplicationPaths paths, SettingsValidat
     {
         try
         {
+            LocalStoragePath.RejectReparsePoints(file);
             await using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
                                                     4096, FileOptions.Asynchronous);
+            if (stream.Length > 1024 * 1024)
+                throw new IOException("The settings file exceeds the 1 MiB limit.");
+
             // Read the version before checking the current schema's required properties.
-            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken)
+            using var document = await JsonDocument.ParseAsync(stream, new JsonDocumentOptions { MaxDepth = 24 }, cancellationToken)
                 .ConfigureAwait(false);
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
@@ -191,6 +195,9 @@ public sealed class JsonSettingsService(IApplicationPaths paths, SettingsValidat
 
     private static FileStream AcquireFileLock(string file)
     {
+        LocalStoragePath.RejectReparsePoints(file);
+        LocalStoragePath.RejectReparsePoints(file + ".bak");
+        LocalStoragePath.RejectReparsePoints(file + ".lock");
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         // Separate instances coordinate through this handle. The lock file contains no settings.
         return new FileStream(file + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);

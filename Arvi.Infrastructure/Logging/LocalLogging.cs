@@ -1,3 +1,4 @@
+using Arvi.Infrastructure.Configuration;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Arvi.Application.Interfaces;
@@ -27,6 +28,7 @@ public sealed class LocalLogging : ILogEventSink, IDisposable
     private bool _configured;
     private bool _disposed;
     private volatile bool _failed;
+    private volatile bool _hasPersistedEvent;
     private volatile bool _disabled;
     private string? _activeFile;
 
@@ -40,7 +42,7 @@ public sealed class LocalLogging : ILogEventSink, IDisposable
     public Logger Logger { get; }
     public string DirectoryPath { get; }
     public LoggingSettings? ActiveSettings { get; private set; }
-    public string Status => _failed ? "Degraded" : !_configured ? "Initializing" : (_disabled || _file is null) ? "Disabled" : "Active";
+    public string Status => _failed ? "Degraded" : !_configured ? "Initializing" : (_disabled || _file is null) ? "Disabled" : _hasPersistedEvent ? "Active" : "Waiting for a persisted event";
 
     // Each event ID maps to a fixed description. Unregistered events never persist their message or arguments.
     private static readonly IReadOnlyDictionary<int, string> Events = new Dictionary<int, string>
@@ -61,7 +63,8 @@ public sealed class LocalLogging : ILogEventSink, IDisposable
         [150] = "Effective theme applied", [151] = "Theme service degraded", [152] = "Tray unavailable",
         [153] = "Window hidden to tray", [154] = "Lifecycle operation failed", [155] = "Window restored",
         [156] = "Startup registration preference committed", [157] = "Configuration unavailable",
-        [160] = "Settings notification failed",
+        [160] = "Settings notification failed", [165] = "Host built", [168] = "Logging configured",
+        [169] = "Log maintenance finished",
         [158] = "Activation request rejected", [159] = "Activation connection failed"
     };
 
@@ -150,7 +153,14 @@ public sealed class LocalLogging : ILogEventSink, IDisposable
         if (_disabled || item.Level < _level.MinimumLevel)
             return;
         if (_file is not null && !_failed)
+        {
             _file.Write(item);
+            if (!_failed && !_hasPersistedEvent && _activeFile is { } path)
+            {
+                try { _hasPersistedEvent = new FileInfo(path).Length > 0; }
+                catch (Exception error) when (IsStorageError(error)) { _failed = true; }
+            }
+        }
         else
             Debug.WriteLine(item.RenderMessage());
     }
@@ -215,14 +225,7 @@ public sealed class LocalLogging : ILogEventSink, IDisposable
         CheckAncestors();
     }
 
-    private void CheckAncestors()
-    {
-        for (var directory = new DirectoryInfo(DirectoryPath); directory is not null; directory = directory.Parent)
-        {
-            if (directory.Exists && (directory.Attributes & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("The log path contains a reparse point.");
-        }
-    }
+    private void CheckAncestors() => LocalStoragePath.RejectReparsePoints(DirectoryPath);
 
     public IReadOnlyList<FileInfo> ListFiles()
     {

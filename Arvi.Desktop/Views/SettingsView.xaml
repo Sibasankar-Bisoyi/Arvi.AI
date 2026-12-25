@@ -17,8 +17,8 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{Binding Diagnostics.Snapshot.Health}" Style="{StaticResource SecondaryTextStyle}" Margin="0,0,10,0"/>
-                            <TextBlock Grid.Column="1" Text="{Binding Diagnostics.Snapshot.Runtime}" Style="{StaticResource SecondaryTextStyle}"/>
+                            <TextBlock Text="{Binding Diagnostics.Snapshot.Health}" LineHeight="22" Style="{StaticResource SecondaryTextStyle}" Margin="0,0,10,0"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Diagnostics.Snapshot.Runtime}" LineHeight="22" Style="{StaticResource SecondaryTextStyle}"/>
                         </Grid>
                     </StackPanel>
                 </Border>
@@ -48,7 +48,7 @@
                 <Border Style="{StaticResource SettingsCardStyle}">
                     <StackPanel>
                         <TextBlock Text="Local log storage" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                        <TextBlock Text="{Binding Diagnostics.LogDirectory}" Style="{StaticResource SecondaryTextStyle}"/>
+                        <TextBlock Text="{Binding Diagnostics.LogDirectory}" ToolTip="{Binding Diagnostics.LogDirectory}" Style="{StaticResource SecondaryTextStyle}"/>
                         <TextBlock Text="{Binding Diagnostics.Snapshot.Storage}" Style="{StaticResource SecondaryTextStyle}" Margin="0,5,0,6"/>
                         <WrapPanel>
                             <Button Style="{StaticResource ChatButtonStyle}" Content="Open Logs Folder" Command="{Binding Diagnostics.OpenLogsFolderCommand}" Margin="0,0,6,6"/>

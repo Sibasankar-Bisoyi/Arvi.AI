@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media.Animation;
 
 namespace Arvi.Desktop.Controls;
 
@@ -24,5 +25,52 @@ public partial class AIOrb : UserControl
         set => SetValue(StateProperty, value);
     }
 
-    public AIOrb() => InitializeComponent();
+    private Window? _window;
+    private Storyboard Pulse => (Storyboard)Resources["IdlePulse"];
+    private bool _animating;
+
+    public AIOrb()
+    {
+        InitializeComponent();
+        Loaded += (_, _) =>
+        {
+            _window = Window.GetWindow(this);
+            if (_window is not null)
+                _window.StateChanged += WindowStateChanged;
+            UpdatePulse();
+        };
+        Unloaded += (_, _) =>
+        {
+            if (_window is not null)
+                _window.StateChanged -= WindowStateChanged;
+            _window = null;
+            StopPulse();
+        };
+        IsVisibleChanged += (_, _) => UpdatePulse();
+    }
+
+    private void WindowStateChanged(object? sender, EventArgs e) => UpdatePulse();
+
+    private void UpdatePulse()
+    {
+        if (IsLoaded && IsVisible && _window?.WindowState != WindowState.Minimized)
+        {
+            if (!_animating)
+            {
+                Pulse.Begin(this, isControllable: true);
+                _animating = true;
+            }
+        }
+        else
+            StopPulse();
+    }
+
+    private void StopPulse()
+    {
+        if (!_animating)
+            return;
+
+        Pulse.Remove(this);
+        _animating = false;
+    }
 }

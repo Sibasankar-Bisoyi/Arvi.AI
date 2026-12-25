@@ -19,3 +19,18 @@
 # Temporary files
 *.tmp
 *.log
+# Local testing and profiling outputs
+TestResults/
+artifacts/
+*.trx
+*.dmp
+*.gcdump
+*.nettrace
+*.etl
+*.etl.zip
+*.vspx
+settings.json.bak
+settings.corrupt.*.json
+/settings.json
+/Configuration/
+/Logs/

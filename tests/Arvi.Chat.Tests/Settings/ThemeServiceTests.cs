@@ -25,6 +25,13 @@ public sealed class ThemeServiceTests
 
         Assert.IsTrue(service.TryApply(AppTheme.Dark));
         Assert.AreEqual(Color.FromRgb(0x11, 0x15, 0x1d), Background(resources));
+        var inputStyles = new ResourceDictionary
+        {
+            Source = new Uri("/Arvi.Desktop;component/Resources/Styles/InputStyles.xaml", UriKind.Relative)
+        };
+        Assert.IsInstanceOfType<Style>(inputStyles[typeof(System.Windows.Controls.ComboBox)]);
+        Assert.IsInstanceOfType<Style>(inputStyles[typeof(System.Windows.Controls.ComboBoxItem)]);
+        Assert.IsInstanceOfType<Style>(inputStyles[typeof(System.Windows.Controls.Primitives.ScrollBar)]);
         Assert.IsTrue(service.TryApply(AppTheme.Light));
         Assert.AreEqual(Color.FromRgb(0xf5, 0xf7, 0xfa), Background(resources));
         Assert.AreSame(styles, resources.MergedDictionaries[1]);

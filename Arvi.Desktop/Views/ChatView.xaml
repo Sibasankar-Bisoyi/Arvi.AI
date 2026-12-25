@@ -83,19 +83,30 @@
                            TextTrimming="CharacterEllipsis"/>
             </Border>
 
-            <ScrollViewer x:Name="MessageScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Disabled"
-                          Visibility="{Binding HasMessages, Converter={StaticResource VisibleWhenTrue}}">
-                <ItemsControl ItemsSource="{Binding Messages}" MaxWidth="940" Margin="20,15,20,0">
-                    <ItemsControl.ItemTemplate>
+            <ItemsControl x:Name="MessageList" Grid.Row="1" ItemsSource="{Binding Messages}" MaxWidth="940"
+                          Visibility="{Binding HasMessages, Converter={StaticResource VisibleWhenTrue}}"
+                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                          VirtualizingPanel.ScrollUnit="Pixel">
+                <ItemsControl.Template>
+                    <ControlTemplate TargetType="ItemsControl">
+                        <ScrollViewer x:Name="MessageScroll" CanContentScroll="True"
+                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                      Padding="20,15,20,0">
+                            <ItemsPresenter/>
+                        </ScrollViewer>
+                    </ControlTemplate>
+                </ItemsControl.Template>
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <controls:ChatMessageControl
                                 CopyCommand="{Binding DataContext.CopyMessageCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                 ShowTimestamp="{Binding DataContext.ShowTimestamps, RelativeSource={RelativeSource AncestorType=ItemsControl}}"/>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </ScrollViewer>
+            </ItemsControl>
 
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                           VerticalContentAlignment="Stretch" HorizontalContentAlignment="Stretch">

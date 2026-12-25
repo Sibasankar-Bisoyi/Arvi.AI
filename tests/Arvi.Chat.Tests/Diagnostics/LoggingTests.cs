@@ -162,6 +162,20 @@ public sealed class LoggingTests
         Assert.AreEqual(FailureDisposition.Recoverable, ExceptionPolicy.Classify(new IOException(), FailureDisposition.Recoverable));
     }
 
+    [TestMethod]
+    public async Task OversizedConfigurationIsPreservedAndCannotBeOverwritten()
+    {
+        using var paths = new TestPaths();
+        var directory = Path.Combine(paths.DataDirectory, "Configuration");
+        Directory.CreateDirectory(directory);
+        var primary = Path.Combine(directory, "settings.json");
+        await File.WriteAllBytesAsync(primary, new byte[1024 * 1024 + 1]);
+        using var settings = new JsonSettingsService(paths, new SettingsValidator(), new AtomicFileWriter());
+        await settings.InitializeAsync();
+        Assert.AreEqual(SettingsStorageStatus.Unavailable, settings.Current.Status);
+        await Assert.ThrowsExceptionAsync<SettingsPersistenceException>(() => settings.SaveAsync(new AppSettings()));
+        Assert.AreEqual(1024 * 1024 + 1, new FileInfo(primary).Length);
+    }
     private sealed class TestPaths : IApplicationPaths, IDisposable
     {
         public string DataDirectory { get; } = Path.Combine(Path.GetTempPath(), $"Arvi-logging-tests-{Guid.NewGuid():N}");

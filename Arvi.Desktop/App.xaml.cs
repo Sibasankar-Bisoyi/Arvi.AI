@@ -26,6 +26,7 @@ public partial class App : System.Windows.Application
     private SingleInstanceService? _instance;
     private ApplicationLifecycleService? _lifecycle;
     private Task? _listener;
+    private Task? _logMaintenance;
     private bool _cleaningUp;
     private LocalLogging? _logging;
     private GlobalExceptionHandler? _exceptions;
@@ -120,6 +121,7 @@ public partial class App : System.Windows.Application
             _runtime.Primary = true;
             Record(102);
             _host = BuildHost();
+            Record(165, duration: (long)_runtime.Uptime.TotalMilliseconds);
             _exceptions = _host.Services.GetRequiredService<GlobalExceptionHandler>();
             _exceptions.Attach(this, async () =>
             {
@@ -131,29 +133,26 @@ public partial class App : System.Windows.Application
             }, () => _lifecycle?.BlockForFatalError());
             Record(106);
             await _host.StartAsync(_stopping.Token);
-            Record(103);
+            Record(103, duration: (long)_runtime.Uptime.TotalMilliseconds);
             var settings = _settings = _host.Services.GetRequiredService<ISettingsService>();
             await settings.InitializeAsync(_stopping.Token);
-            Record(104, state: (int)settings.Current.Status);
+            Record(104, duration: (long)_runtime.Uptime.TotalMilliseconds, state: (int)settings.Current.Status);
             if (settings.Current.Status == SettingsStorageStatus.Recovered) Record(136);
             if (settings.Current.Status is SettingsStorageStatus.Unavailable or SettingsStorageStatus.UnsupportedVersion)
                 Record(157, state: (int)settings.Current.Status, warning: true);
-            await Task.Run(() =>
-            {
-                _logging.Configure(settings.Current.Settings.Logging);
-                if (settings.Current.Settings.Logging.EnableFileLogging)
-                {
-                    try { _logging.ClearArchived(DateTimeOffset.UtcNow.AddDays(-settings.Current.Settings.Logging.RetentionDays),
-                        settings.Current.Settings.Logging.MaxRetainedFiles); }
-                    catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException) { Record(157, error); }
-                }
-            });
+            var logging = _logging!;
+            var loggingSettings = settings.Current.Settings.Logging;
+            await Task.Run(() => logging.Configure(loggingSettings), _stopping.Token);
+            _stopping.Token.ThrowIfCancellationRequested();
+            var loggingReady = (long)_runtime.Uptime.TotalMilliseconds;
+            Record(168, duration: loggingReady);
             settings.SettingsChanged += LoggingPreferencesChanged;
             var themeApplied = _host.Services.GetRequiredService<IThemeService>().TryApply(settings.Current.Settings.Appearance.Theme);
-            Record(105, state: themeApplied ? 1 : 0, warning: !themeApplied);
+            Record(105, duration: (long)_runtime.Uptime.TotalMilliseconds, state: themeApplied ? 1 : 0, warning: !themeApplied);
 
             MainWindow = _host.Services.GetRequiredService<MainWindow>();
             _lifecycle = _host.Services.GetRequiredService<ApplicationLifecycleService>();
+            MainWindow.ContentRendered += OnFirstWindowRender;
             _lifecycle.Start(startup, reason =>
             {
                 _shutdownReason = reason;
@@ -168,8 +167,11 @@ public partial class App : System.Windows.Application
                 running => _runtime.IpcListening = running,
                 reason => Record(reason, warning: true));
             Record(107, state: _runtime.IpcListening ? 1 : 0);
-            _runtime.CompleteStartup();
-            Record(110, duration: (long)_runtime.Uptime.TotalMilliseconds);
+            if (!MainWindow.IsVisible)
+            {
+                MainWindow.ContentRendered -= OnFirstWindowRender;
+                CompleteStartup();
+            }
         }
         catch (OperationCanceledException) when (_cleaningUp) { }
         catch (Exception error)
@@ -181,6 +183,44 @@ public partial class App : System.Windows.Application
         }
     }
 
+    private void OnFirstWindowRender(object? sender, EventArgs args)
+    {
+        if (sender is Window window)
+            window.ContentRendered -= OnFirstWindowRender;
+
+        CompleteStartup();
+    }
+
+    private void CompleteStartup()
+    {
+        if (_cleaningUp)
+            return;
+
+        _runtime.CompleteStartup();
+        Record(110, duration: (long)_runtime.Uptime.TotalMilliseconds);
+
+        if (_logging is { } logging && logging.ActiveSettings is { EnableFileLogging: true } preferences)
+        {
+            var token = _stopping.Token;
+            _logMaintenance = Task.Run(() =>
+            {
+                if (token.IsCancellationRequested)
+                    return;
+
+                var started = Stopwatch.GetTimestamp();
+                try
+                {
+                    logging.ClearArchived(DateTimeOffset.UtcNow.AddDays(-preferences.RetentionDays),
+                                          preferences.MaxRetainedFiles);
+                    Record(169, duration: (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                }
+                catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                {
+                    Record(157, error, warning: true);
+                }
+            });
+        }
+    }
     private bool RestoreFromActivation()
     {
         try { return _lifecycle?.Restore() == true; }
@@ -223,6 +263,8 @@ public partial class App : System.Windows.Application
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 try
                 {
+                    if (_logMaintenance is { } maintenance)
+                        await ObserveShutdownAsync(maintenance, timeout.Token, 0);
                     if (_listener is { } listener)
                         await ObserveShutdownAsync(listener, timeout.Token, 123);
                     await ObserveShutdownAsync(host.StopAsync(timeout.Token), timeout.Token, 124);
@@ -247,8 +289,17 @@ public partial class App : System.Windows.Application
 
     private async Task ObserveShutdownAsync(Task operation, CancellationToken timeout, int completionEvent)
     {
-        try { await operation.WaitAsync(timeout); Record(completionEvent); }
-        catch (OperationCanceledException) when (operation.IsCanceled) { Record(completionEvent); }
+        try
+        {
+            await operation.WaitAsync(timeout);
+            if (completionEvent != 0)
+                Record(completionEvent);
+        }
+        catch (OperationCanceledException) when (operation.IsCanceled)
+        {
+            if (completionEvent != 0)
+                Record(completionEvent);
+        }
         catch (Exception error)
         {
             Record(127, error, warning: true, state: completionEvent);

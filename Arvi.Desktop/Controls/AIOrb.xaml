@@ -2,6 +2,29 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Name="Orb">
 
+    <UserControl.Resources>
+        <Storyboard x:Key="IdlePulse" Timeline.DesiredFrameRate="24" AutoReverse="True" RepeatBehavior="Forever" Duration="0:0:2.8">
+                    <DoubleAnimation Storyboard.TargetName="Halo" Storyboard.TargetProperty="Opacity"
+                                     From="0.66" To="0.92" Duration="0:0:2.8">
+                        <DoubleAnimation.EasingFunction>
+                            <SineEase EasingMode="EaseInOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="Core" From="0.94" To="1.05" Duration="0:0:2.8"
+                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)">
+                        <DoubleAnimation.EasingFunction>
+                            <SineEase EasingMode="EaseInOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="Core" From="0.94" To="1.05" Duration="0:0:2.8"
+                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)">
+                        <DoubleAnimation.EasingFunction>
+                            <SineEase EasingMode="EaseInOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                </Storyboard>
+    </UserControl.Resources>
+
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
@@ -35,34 +58,4 @@
                    FontWeight="SemiBold" Style="{StaticResource SecondaryTextStyle}"
                    Text="{Binding State, ElementName=Orb}"/>
     </Grid>
-
-    <UserControl.Triggers>
-        <EventTrigger RoutedEvent="Loaded">
-            <BeginStoryboard x:Name="IdlePulse">
-                <Storyboard AutoReverse="True" RepeatBehavior="Forever" Duration="0:0:2.8">
-                    <DoubleAnimation Storyboard.TargetName="Halo" Storyboard.TargetProperty="Opacity"
-                                     From="0.66" To="0.92" Duration="0:0:2.8">
-                        <DoubleAnimation.EasingFunction>
-                            <SineEase EasingMode="EaseInOut"/>
-                        </DoubleAnimation.EasingFunction>
-                    </DoubleAnimation>
-                    <DoubleAnimation Storyboard.TargetName="Core" From="0.94" To="1.05" Duration="0:0:2.8"
-                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)">
-                        <DoubleAnimation.EasingFunction>
-                            <SineEase EasingMode="EaseInOut"/>
-                        </DoubleAnimation.EasingFunction>
-                    </DoubleAnimation>
-                    <DoubleAnimation Storyboard.TargetName="Core" From="0.94" To="1.05" Duration="0:0:2.8"
-                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)">
-                        <DoubleAnimation.EasingFunction>
-                            <SineEase EasingMode="EaseInOut"/>
-                        </DoubleAnimation.EasingFunction>
-                    </DoubleAnimation>
-                </Storyboard>
-            </BeginStoryboard>
-        </EventTrigger>
-        <EventTrigger RoutedEvent="Unloaded">
-            <RemoveStoryboard BeginStoryboardName="IdlePulse"/>
-        </EventTrigger>
-    </UserControl.Triggers>
 </UserControl>
