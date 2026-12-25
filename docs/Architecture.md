@@ -4,7 +4,7 @@
 | --- | --- |
 | Arvi.Domain | Conversation and message entities |
 | Arvi.Application | Service contracts, settings models and validation |
-| Arvi.Infrastructure | In-memory conversations, JSON settings, SQLite migrations and scoped access, file logging and diagnostics |
+| Arvi.Infrastructure | SQLite conversation and preference repositories, legacy JSON import, migrations and per-operation access, file logging and diagnostics |
 | Arvi.AI | Cancellable simulated response implementation |
 | Arvi.Windows | Instance ownership, local activation, startup registration and Windows theme detection |
 | Arvi.Desktop | WPF views, ViewModels, resource dictionaries and the composition root |
@@ -17,4 +17,4 @@ Chat and Settings retain session state through their ViewModels. View templates 
 
 The tray restores the existing window. Shutdown cancels chat and IPC, disposes tray resources, stops the Host, and closes the log sink before releasing primary ownership. Forced Windows termination can interrupt cleanup.
 
-The Stage 2.1 database initializer runs off the Dispatcher after startup readiness. It gates database operations on successful migration and connection-policy verification. See [Database foundation](Database.md).
+The database initializer runs off the Dispatcher before loading persisted settings and applying the startup theme. It gates database operations on successful migration and connection-policy verification. See [Database foundation](Database.md).

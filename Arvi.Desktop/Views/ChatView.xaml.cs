@@ -32,6 +32,7 @@ public partial class ChatView : UserControl
             _viewModel.PropertyChanged -= ConversationChanged;
 
         _viewModel = viewModel;
+        _viewModel?.EnsureHistory();
         if (_viewModel is not null)
             _viewModel.PropertyChanged += ConversationChanged;
 
@@ -61,7 +62,8 @@ public partial class ChatView : UserControl
 
     private void MessageAdded(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (_viewModel is { AutoScroll: true } && e.NewItems?[0] is ChatMessage message &&
+        if (_viewModel is { AutoScroll: true } && e.NewStartingIndex == _viewModel.Messages.Count - 1 &&
+            e.NewItems?[0] is ChatMessage message &&
             (message.Role == MessageRole.User || MessageScroll is { } scroll && scroll.ScrollableHeight - scroll.VerticalOffset <= 48))
         {
             ScrollToLatest();

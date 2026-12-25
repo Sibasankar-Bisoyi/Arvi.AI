@@ -12,6 +12,7 @@ public sealed class ConversationItem : ObservableObject
     public ConversationItem(Conversation conversation)
     {
         Id = conversation.Id;
+        UpdatedAt = conversation.UpdatedAt;
         _title = conversation.Title;
         _messages = new ObservableCollection<ChatMessage>(conversation.Messages);
         Messages = new ReadOnlyObservableCollection<ChatMessage>(_messages);
@@ -21,12 +22,30 @@ public sealed class ConversationItem : ObservableObject
     public string Title => _title;
     public ReadOnlyObservableCollection<ChatMessage> Messages { get; }
 
+    internal DateTimeOffset UpdatedAt { get; private set; }
+    internal bool Loaded { get; set; }
+    internal bool HasOlder { get; set; }
+
+    internal void Merge(IEnumerable<ChatMessage> messages)
+    {
+        var known = _messages.Select(message => message.Id).ToHashSet();
+        foreach (var message in messages.Where(message => known.Add(message.Id)).OrderBy(message => message.SequenceNumber))
+        {
+            var index = 0;
+            while (index < _messages.Count && _messages[index].SequenceNumber <= message.SequenceNumber)
+                index++;
+
+            _messages.Insert(index, message);
+        }
+    }
+
     internal string Draft { get; set; } = "";
     internal string? Error { get; set; }
     internal CancellationTokenSource? Generation { get; set; }
 
     internal void Update(Conversation conversation)
     {
+        UpdatedAt = conversation.UpdatedAt;
         SetProperty(ref _title, conversation.Title, nameof(Title));
         for (var index = _messages.Count; index < conversation.Messages.Length; index++)
             _messages.Add(conversation.Messages[index]);

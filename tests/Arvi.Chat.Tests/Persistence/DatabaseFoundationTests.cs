@@ -1,3 +1,10 @@
+using Arvi.Domain.Entities;
+using Arvi.Domain.Enums;
+using Arvi.Application.Models.Settings;
+using Arvi.Application.Validation;
+using Arvi.Infrastructure.Configuration;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -41,10 +48,12 @@ public sealed class DatabaseFoundationTests
         Assert.AreEqual(SqliteOpenMode.ReadWriteCreate, connectionOptions.Mode);
         Assert.AreEqual(SqliteCacheMode.Default, connectionOptions.Cache);
         Assert.AreEqual(30, connectionOptions.DefaultTimeout);
-        var baseline = (await context.Database.GetAppliedMigrationsAsync()).Single();
+        var applied = (await context.Database.GetAppliedMigrationsAsync()).ToArray();
+        var baseline = applied[0];
+        StringAssert.EndsWith(applied[1], "_AddInitialDatabaseModules");
         StringAssert.EndsWith(baseline, "_InitialDatabase");
-        Assert.AreEqual(1L, Scalar(connection, "SELECT count(*) FROM __EFMigrationsHistory"));
-        Assert.AreEqual(0L, Scalar(connection,
+        Assert.AreEqual(2L, Scalar(connection, "SELECT count(*) FROM __EFMigrationsHistory"));
+        Assert.AreEqual(3L, Scalar(connection,
             "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__EF%'"));
         Console.WriteLine($"First creation and migration: {result.Duration.TotalMilliseconds:F1} ms");
     }
@@ -95,7 +104,7 @@ public sealed class DatabaseFoundationTests
         var init = await restarted.GetRequiredService<IDatabaseInitializer>().InitializeAsync();
         Assert.AreEqual(DatabaseStatus.Ready, init.Status);
         await using var db = await restarted.GetRequiredService<IDbContextFactory<ArviDbContext>>().CreateDbContextAsync();
-        Assert.AreEqual(1, (await db.Database.GetAppliedMigrationsAsync()).Count());
+        Assert.AreEqual(2, (await db.Database.GetAppliedMigrationsAsync()).Count());
         Assert.IsEmpty(await db.Database.GetPendingMigrationsAsync());
         Console.WriteLine($"Existing database initialization: {init.Duration.TotalMilliseconds:F1} ms");
     }
@@ -242,6 +251,135 @@ public sealed class DatabaseFoundationTests
         Assert.IsFalse(context.Database.HasPendingModelChanges());
     }
 
+    [TestMethod]
+    public async Task RepositoriesPreserveOrderingIdempotencyArchivesAndCascadeAcrossProviders()
+    {
+        using var profile = new DatabaseProfile();
+        Guid id;
+        using (var services = profile.BuildServices())
+        {
+            Assert.AreEqual(DatabaseStatus.Ready, (await services.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+            var conversations = services.GetRequiredService<IConversationRepository>();
+            var messages = services.GetRequiredService<IMessageRepository>();
+            id = (await conversations.CreateAsync()).Id;
+            await conversations.CreateAsync();
+            Assert.AreEqual(1, (await conversations.ListAsync(1, 1)).Count);
+            var first = new ChatMessage(Guid.NewGuid(), id, MessageRole.User, "Unicode 🦊\nsecond line", DateTimeOffset.UtcNow);
+            var attempts = await Task.WhenAll(messages.AddAsync(first), messages.AddAsync(first));
+            Assert.AreEqual(attempts[0], attempts[1]);
+            Assert.AreEqual("Unicode 🦊 second line", (await conversations.GetAsync(id))!.Title);
+            var stopwatch = Stopwatch.StartNew();
+            var added = await Task.WhenAll(Enumerable.Range(0, 8).Select(index =>
+                messages.AddAsync(new ChatMessage(Guid.NewGuid(), id, MessageRole.Assistant, $"Reply {index}", DateTimeOffset.UtcNow))));
+            Console.WriteLine($"Eight concurrent message writes: {stopwatch.Elapsed.TotalMilliseconds:F1} ms");
+            Assert.AreEqual(8, added.Select(item => item!.SequenceNumber).Distinct().Count());
+            await conversations.RenameAsync(id, "Manual title");
+            Assert.IsTrue(await conversations.SetArchivedAsync(id, true));
+            Assert.AreEqual(id, (await conversations.ListAsync(0, 50, archived: true)).Single().Id);
+            Assert.AreEqual(9, await messages.CountAsync(id));
+            Assert.IsTrue(await conversations.SetArchivedAsync(id, false));
+        }
+
+        using var restarted = profile.BuildServices();
+        await restarted.GetRequiredService<IDatabaseInitializer>().InitializeAsync();
+        var history = restarted.GetRequiredService<IConversationRepository>();
+        var persisted = restarted.GetRequiredService<IMessageRepository>();
+        Assert.AreEqual("Manual title", (await history.GetAsync(id))!.Title);
+        var page = await persisted.ListAsync(id, null, 3);
+        CollectionAssert.AreEqual(new long[] { 7, 8, 9 }, page.Select(message => message.SequenceNumber).ToArray());
+        var older = await persisted.ListAsync(id, page[0].SequenceNumber, 50);
+        Assert.AreEqual("Unicode 🦊\nsecond line", older[0].Content);
+        Assert.IsTrue(await persisted.UpdateStatusAsync(older[0].Id, MessageStatus.Cancelled));
+        Assert.AreEqual(MessageStatus.Cancelled, (await persisted.GetAsync(older[0].Id))!.Status);
+        await history.DeleteAsync(id);
+        Assert.AreEqual(0, await persisted.CountAsync(id));
+        Assert.IsNull(await persisted.AddAsync(new ChatMessage(Guid.NewGuid(), id, MessageRole.User, "Removed", DateTimeOffset.UtcNow)));
+    }
+
+    [TestMethod]
+    public async Task UpgradesBaselineAndImportsLegacySettingsOnlyOnce()
+    {
+        using var profile = new DatabaseProfile();
+        using (var baseline = new ArviDbContextFactory().CreateDbContext(["--database", profile.DatabaseFile]))
+            await baseline.GetService<IMigrator>().MigrateAsync("20261225134941_InitialDatabase");
+
+        var directory = Path.Combine(profile.DataDirectory, "Configuration");
+        Directory.CreateDirectory(directory);
+        var file = Path.Combine(directory, "settings.json");
+        var original = """{"SchemaVersion":1,"General":{"MinimizeToTray":true},"Appearance":{"Theme":"Light"},"Chat":{"EnterToSend":false}}""";
+        await File.WriteAllTextAsync(file, original);
+
+        using (var services = profile.BuildServices())
+        {
+            var settings = services.GetRequiredService<ISettingsService>();
+            await settings.InitializeAsync();
+            Assert.AreEqual(SettingsStorageStatus.Ready, settings.Current.Status);
+            Assert.AreEqual(AppTheme.Light, settings.Current.Settings.Appearance.Theme);
+            Assert.IsTrue(settings.Current.Settings.General.MinimizeToTray);
+            Assert.IsFalse(settings.Current.Settings.Chat.EnterToSend);
+            await settings.SaveAsync(settings.Current.Settings with { Appearance = new AppearanceSettings(AppTheme.System) });
+        }
+
+        using var restarted = profile.BuildServices();
+        var reloaded = restarted.GetRequiredService<ISettingsService>();
+        await reloaded.InitializeAsync();
+        Assert.AreEqual(AppTheme.System, reloaded.Current.Settings.Appearance.Theme);
+        Assert.AreEqual(original, await File.ReadAllTextAsync(file));
+        Assert.AreEqual("1", await restarted.GetRequiredService<IUserSettingsRepository>().GetAsync("migration.legacy-json.v1"));
+    }
+
+    [TestMethod]
+    public async Task SettingsBatchRollsBackWhenAWriteFails()
+    {
+        using var profile = new DatabaseProfile();
+        using var services = profile.BuildServices();
+        await services.GetRequiredService<IDatabaseInitializer>().InitializeAsync();
+        var factory = services.GetRequiredService<IDbContextFactory<ArviDbContext>>();
+        await using var context = await factory.CreateDbContextAsync();
+        await context.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER RejectSetting BEFORE INSERT ON UserSettings
+            WHEN NEW.Key = 'reject' BEGIN SELECT RAISE(ABORT, 'test rollback'); END;
+            """);
+        var settings = services.GetRequiredService<IUserSettingsRepository>();
+        await Assert.ThrowsExceptionAsync<DbUpdateException>(() =>
+            settings.UpsertAsync(new Dictionary<string, string> { ["first"] = "ok", ["reject"] = "no" }));
+        Assert.IsNull(await settings.GetAsync("first"));
+    }
+    [TestMethod]
+    public async Task InterruptedImportDoesNotMarkCompletionAndCanResume()
+    {
+        using var profile = new DatabaseProfile();
+        var directory = Directory.CreateDirectory(Path.Combine(profile.DataDirectory, "Configuration"));
+        var file = Path.Combine(directory.FullName, "settings.json");
+        const string json = """{"SchemaVersion":1,"General":{},"Appearance":{"Theme":"Light"},"Chat":{}}""";
+        await File.WriteAllTextAsync(file, json);
+
+        using (var services = profile.BuildServices())
+        {
+            await services.GetRequiredService<IDatabaseInitializer>().InitializeAsync();
+            var factory = services.GetRequiredService<IDbContextFactory<ArviDbContext>>();
+            await using var db = await factory.CreateDbContextAsync();
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TRIGGER InterruptImport BEFORE INSERT ON UserSettings
+                WHEN NEW.Key = 'application.preferences.v1'
+                BEGIN SELECT RAISE(ABORT, 'simulated interrupted import'); END;
+                """);
+            var settings = services.GetRequiredService<ISettingsService>();
+            await settings.InitializeAsync();
+            Assert.AreEqual(SettingsStorageStatus.Unavailable, settings.Current.Status);
+            Assert.IsNull(await services.GetRequiredService<IUserSettingsRepository>().GetAsync("migration.legacy-json.v1"));
+            Assert.AreEqual(json, await File.ReadAllTextAsync(file));
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER InterruptImport;");
+        }
+
+        using var resumed = profile.BuildServices();
+        var retry = resumed.GetRequiredService<ISettingsService>();
+        await retry.InitializeAsync();
+        Assert.AreEqual(SettingsStorageStatus.Ready, retry.Current.Status);
+        Assert.AreEqual(AppTheme.Light, retry.Current.Settings.Appearance.Theme);
+        Assert.AreEqual(json, await File.ReadAllTextAsync(file));
+    }
+
     private static object? Scalar(System.Data.Common.DbConnection connection, string sql)
     {
         using var command = connection.CreateCommand();
@@ -261,6 +399,9 @@ public sealed class DatabaseFoundationTests
             services.AddLogging();
             services.AddSingleton<IApplicationPaths>(dataDirectory is null ? this : new OverridePaths(dataDirectory));
             services.AddArviDatabase(options);
+            services.AddSingleton<SettingsValidator>();
+            services.AddSingleton<AtomicFileWriter>();
+            services.AddSqliteApplicationSettings();
             return services.BuildServiceProvider(validateScopes: true);
         }
 

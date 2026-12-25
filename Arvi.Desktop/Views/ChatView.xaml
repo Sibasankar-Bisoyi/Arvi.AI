@@ -20,6 +20,7 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <Button Style="{StaticResource ChatPrimaryButtonStyle}" Content="New Chat" MinHeight="37"
@@ -55,6 +56,13 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
+                <StackPanel Grid.Row="3">
+                    <TextBlock Text="{Binding HistoryStatus}" Style="{StaticResource SecondaryTextStyle}"/>
+                    <WrapPanel>
+                        <Button Style="{StaticResource ChatButtonStyle}" Content="Refresh history" Command="{Binding RefreshHistoryCommand}" Margin="0,0,4,4"/>
+                        <Button Style="{StaticResource ChatButtonStyle}" Content="Load more" Command="{Binding LoadMoreHistoryCommand}" Margin="0,0,0,4"/>
+                    </WrapPanel>
+                </StackPanel>
                 <TextBlock Grid.Row="2" Text="No conversations yet." Margin="2,6,0,0" IsHitTestVisible="False">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryTextStyle}">
@@ -79,8 +87,12 @@
 
             <Border Padding="20,15" BorderThickness="0,0,0,1"
                     BorderBrush="{DynamicResource SurfaceBorderBrush}">
-                <TextBlock Text="{Binding ConversationTitle}" FontSize="20" FontWeight="SemiBold"
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource ChatButtonStyle}" Content="Older messages"
+                            Command="{Binding LoadOlderMessagesCommand}" Margin="8,0,0,0"/>
+                    <TextBlock Text="{Binding ConversationTitle}" FontSize="20" FontWeight="SemiBold"
                            TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
             </Border>
 
             <ItemsControl x:Name="MessageList" Grid.Row="1" ItemsSource="{Binding Messages}" MaxWidth="940"

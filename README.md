@@ -1,6 +1,6 @@
 # Arvi.AI
 
-Arvi.AI is an offline Windows desktop assistant. Version **0.1.0** includes the Stage 1 desktop foundation and the Stage 2.1 SQLite base schema. Chat uses simulated replies and keeps conversations in memory for the current session.
+Arvi.AI is an offline Windows desktop assistant. Version **0.1.0** includes the Stage 1 desktop foundation and Stage 2.2 local SQLite persistence. Chat uses simulated replies and restores conversation history across restarts.
 
 The desktop uses WPF, C#, CommunityToolkit.Mvvm, the .NET Generic Host, and Serilog. Install a .NET SDK that supports .NET 10 and the Windows Desktop Runtime. Visual Studio is optional.
 
@@ -11,7 +11,7 @@ dotnet run --project Arvi.Desktop -c Release
 dotnet test Arvi.AI.slnx -c Release
 ```
 
-Dashboard, Chat, and Settings are implemented. Agents, Memory, and Documents are placeholders. Settings cover appearance, Chat, tray behavior, startup registration, and local diagnostics. Actual inference, document processing, persistent chat storage, and telemetry are outside Stage 1.
+Dashboard, Chat, and Settings are implemented. Agents, Memory, and Documents are placeholders. Settings cover appearance, Chat, tray behavior, startup registration, and local diagnostics. Actual inference, document processing, and telemetry are outside Stage 1.
 
 - [Architecture](docs/Architecture.md)
 - [Database foundation](docs/Database.md)

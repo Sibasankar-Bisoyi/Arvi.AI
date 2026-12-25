@@ -61,7 +61,7 @@ public sealed class DiagnosticsService(LocalLogging logging, DiagnosticRuntime r
                || runtime.TrayAvailable == false || !runtime.IpcListening || databaseUnavailable) ? "Degraded" : "Running";
         var primary = runtime.Primary == true ? "Primary instance" : "Unknown";
         var active = logging.ActiveSettings ?? new LoggingSettings();
-        var health = $"Application status: {application}\nLogging status: {loggingStatus}\nConfiguration: {configuration}\nSystem tray: {tray}\nSingle instance: {primary}\nIPC listener: {ipc}\nAI Runtime: Not configured\nConversation storage: In-memory";
+        var health = $"Application status: {application}\nLogging status: {loggingStatus}\nConfiguration: {configuration}\nSystem tray: {tray}\nSingle instance: {primary}\nIPC listener: {ipc}\nAI Runtime: Not configured\nConversation storage: {(database is null ? "In-memory" : "Local SQLite")}";
         if (databaseResult is { } result)
             health += $"\nDatabase: {result.Status} ({DiagnosticFormatting.Duration(result.Duration)})";
 

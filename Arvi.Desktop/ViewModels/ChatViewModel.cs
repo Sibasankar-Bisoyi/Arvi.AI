@@ -1,3 +1,4 @@
+using Arvi.Application.Services;
 using System.Diagnostics;
 using System.Collections.ObjectModel;
 using System.Windows.Threading;
@@ -16,6 +17,20 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
 {
     private readonly IConversationStore _store;
     private readonly IChatResponseService _responses;
+    private readonly IConversationRepository? _history;
+    private readonly IMessageRepository? _messages;
+    private readonly ChatPersistenceService? _persistence;
+    private readonly IUserSettingsRepository? _preferencesStore;
+    private const string SelectedKey = "chat.last-selection";
+    private readonly int _pageSize;
+    private int _historyOffset;
+    private int _selectionRevision;
+    private bool _restoring;
+    private bool _creating;
+    private bool _historyLoaded;
+    private readonly SemaphoreSlim _selectionWrites = new(1);
+
+    [ObservableProperty] private string? _historyStatus;
     private readonly IChatDialogs _dialogs;
     private readonly IChatClipboard _clipboard;
     private readonly ILogger<ChatViewModel> _logger;
@@ -28,9 +43,16 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
     private bool _disposed;
 
     public ChatViewModel(IConversationStore store, IChatResponseService responses, IChatDialogs dialogs,
-                         IChatClipboard clipboard, ILogger<ChatViewModel> logger, ISettingsService settings)
+                         IChatClipboard clipboard, ILogger<ChatViewModel> logger, ISettingsService settings,
+                         IConversationRepository? history = null, IMessageRepository? messages = null,
+                         IUserSettingsRepository? preferencesStore = null, ChatPersistenceService? persistence = null, int pageSize = 50)
     {
         _store = store;
+        _pageSize = Math.Clamp(pageSize, 1, 200);
+        _history = history;
+        _messages = messages;
+        _persistence = persistence ?? (history is not null && messages is not null ? new ChatPersistenceService(history, messages) : null);
+        _preferencesStore = preferencesStore;
         _responses = responses;
         _dialogs = dialogs;
         _clipboard = clipboard;
@@ -41,7 +63,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         settings.SettingsChanged += SettingsChanged;
         _logger.LogInformation(144, "Chat service initialized");
         _conversations = new ObservableCollection<ConversationItem>(
-            store.GetConversations().Select(conversation => new ConversationItem(conversation)));
+            history is null ? store.GetConversations().Select(conversation => new ConversationItem(conversation)) : []);
         Conversations = new ReadOnlyObservableCollection<ConversationItem>(_conversations);
     }
 
@@ -56,7 +78,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
     public string ConversationTitle => SelectedConversation?.Title ?? Conversation.DefaultTitle;
     public bool HasMessages => Messages.Count > 0;
     public bool IsGenerating => SelectedConversation?.Generation is not null;
-    public bool CanSend => !_disposed && !IsGenerating && !string.IsNullOrWhiteSpace(MessageInput);
+    public bool CanSend => !_disposed && !_creating && !IsGenerating && !string.IsNullOrWhiteSpace(MessageInput);
     public string? ErrorMessage => SelectedConversation is { } row ? row.Error : _unassignedError;
     public string RuntimeStatus => "AI runtime not configured • Simulation mode";
     public bool EnterToSend => _preferences.EnterToSend;
@@ -102,20 +124,166 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         }
     }
 
-    partial void OnSelectedConversationChanged(ConversationItem? value) => UpdateGenerationState();
+    partial void OnSelectedConversationChanged(ConversationItem? value)
+    {
+        UpdateGenerationState();
+        if (value is null || value.Loaded)
+            HistoryStatus = null;
+        if (_history is not null && !_restoring)
+            _ = LoadSelectionAsync(value, ++_selectionRevision);
+    }
+
+    public void EnsureHistory()
+    {
+        if (_history is not null && !_historyLoaded && RefreshHistoryCommand.CanExecute(null))
+            RefreshHistoryCommand.Execute(null);
+    }
 
     [RelayCommand]
-    private void NewChat() => CreateAndSelectConversation();
-
-    private ConversationItem CreateAndSelectConversation()
+    private async Task RefreshHistoryAsync()
     {
-        var conversation = _store.CreateConversation();
-        var row = new ConversationItem(conversation);
-        _unassignedDraft = "";
-        _unassignedError = null;
-        _conversations.Insert(GetHistoryIndex(row.Id), row);
-        SelectedConversation = row;
+        if (_history is null || _disposed)
+            return;
+        HistoryStatus = "Loading conversations…";
+        try
+        {
+            var page = await _history.ListAsync(0, _pageSize);
+            if (_disposed)
+                return;
+            foreach (var snapshot in page)
+                UpsertHistory(snapshot);
+            _historyOffset = page.Count;
+            if (!_historyLoaded && SelectedConversation is null && _preferencesStore is not null &&
+                Guid.TryParse(await _preferencesStore.GetAsync(SelectedKey), out var id) &&
+                await _history.GetAsync(id) is { IsArchived: false } selected && SelectedConversation is null && !_disposed)
+            {
+                _restoring = true;
+                try { SelectedConversation = UpsertHistory(selected); }
+                finally { _restoring = false; }
+                await LoadSelectionAsync(SelectedConversation, ++_selectionRevision, persist: false);
+            }
+            _historyLoaded = true;
+            HistoryStatus = null;
+        }
+        catch (Exception error) { ReportStorageFailure(error); }
+    }
+
+    [RelayCommand]
+    private async Task LoadMoreHistoryAsync()
+    {
+        if (_history is null || RefreshHistoryCommand.IsRunning)
+            return;
+        try
+        {
+            var page = await _history.ListAsync(_historyOffset, _pageSize);
+            if (_disposed)
+                return;
+            foreach (var row in page)
+                UpsertHistory(row);
+            _historyOffset += page.Count;
+            HistoryStatus = page.Count == 0 ? "No more conversations." : null;
+        }
+        catch (Exception error) { ReportStorageFailure(error); }
+    }
+
+    [RelayCommand]
+    private async Task LoadOlderMessagesAsync()
+    {
+        var row = SelectedConversation;
+        if (_messages is null || row is null || !row.Loaded || !row.HasOlder)
+            return;
+        try
+        {
+            var page = await _messages.ListAsync(row.Id, row.Messages.FirstOrDefault()?.SequenceNumber, _pageSize);
+            if (!_disposed && ReferenceEquals(row, SelectedConversation))
+            {
+                row.Merge(page);
+                row.HasOlder = page.Count == _pageSize;
+            }
+        }
+        catch (Exception error) { ReportStorageFailure(error); }
+    }
+
+    private async Task LoadSelectionAsync(ConversationItem? row, int revision, bool persist = true)
+    {
+        try
+        {
+            if (row is { Loaded: false })
+                HistoryStatus = "Loading messages…";
+            if (persist && _preferencesStore is not null)
+            {
+                await _selectionWrites.WaitAsync();
+                try
+                {
+                    if (!_disposed && revision == _selectionRevision)
+                        await _preferencesStore.UpsertAsync(new Dictionary<string, string> { [SelectedKey] = row?.Id.ToString() ?? "" });
+                }
+                finally { _selectionWrites.Release(); }
+            }
+
+            if (row is not null && !row.Loaded && _messages is not null)
+            {
+                var page = await _messages.ListAsync(row.Id, null, _pageSize);
+                if (_disposed || revision != _selectionRevision || !ReferenceEquals(row, SelectedConversation))
+                    return;
+                row.Merge(page);
+                row.Loaded = true;
+                row.HasOlder = page.Count == _pageSize;
+                HistoryStatus = null;
+                OnPropertyChanged(nameof(HasMessages));
+            }
+        }
+        catch (Exception error) { if (!_disposed && revision == _selectionRevision) ReportStorageFailure(error); }
+    }
+
+    [RelayCommand]
+    private async Task NewChatAsync()
+    {
+        if (_creating)
+            return;
+        try { await CreateAndSelectConversationAsync(); }
+        catch (Exception error) { ReportStorageFailure(error); }
+    }
+
+    private async Task<ConversationItem> CreateAndSelectConversationAsync(bool preserveDraft = false)
+    {
+        _creating = true;
+        UpdateSendAvailability();
+        try
+        {
+            var conversation = _history is null ? _store.CreateConversation() : await _history.CreateAsync();
+            var row = UpsertHistory(conversation);
+            row.Loaded = true;
+            if (preserveDraft)
+                row.Draft = _unassignedDraft;
+            _unassignedDraft = "";
+            _unassignedError = null;
+            SelectedConversation = row;
+            return row;
+        }
+        finally
+        {
+            _creating = false;
+            UpdateSendAvailability();
+        }
+    }
+
+    private ConversationItem UpsertHistory(Conversation snapshot)
+    {
+        var row = _conversations.FirstOrDefault(item => item.Id == snapshot.Id);
+        if (row is null)
+        {
+            row = new ConversationItem(snapshot);
+            _conversations.Add(row);
+        }
+        ApplySnapshot(row, snapshot);
         return row;
+    }
+
+    private void ReportStorageFailure(Exception error)
+    {
+        _logger.LogWarning(143, error, "Chat storage operation failed");
+        HistoryStatus = "Chat history could not be accessed. Check Diagnostics and retry.";
     }
 
     [RelayCommand(CanExecute = nameof(CanSend), AllowConcurrentExecutions = true)]
@@ -125,27 +293,38 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
             return;
 
         var content = MessageInput;
-        var row = SelectedConversation ?? CreateAndSelectConversation();
+        var creatingForSend = SelectedConversation is null;
+        ConversationItem row;
+        try
+        {
+            row = SelectedConversation ?? await CreateAndSelectConversationAsync(creatingForSend);
+        }
+        catch (Exception error) { ReportStorageFailure(error); return; }
         using var generation = new CancellationTokenSource();
         var operation = Guid.NewGuid();
         var started = Stopwatch.GetTimestamp();
         row.Generation = generation;
         SetError(row, null);
-        MessageInput = "";
         UpdateGenerationState();
 
         try
         {
-            var context = _store.AddMessage(row.Id, MessageRole.User, content);
+            var context = await AppendMessageAsync(row, MessageRole.User, content, generation.Token);
             if (context is null)
                 return;
 
+            if (row.Draft == content || _history is null)
+            {
+                row.Draft = "";
+                if (ReferenceEquals(row, SelectedConversation))
+                    OnPropertyChanged(nameof(MessageInput));
+            }
             ApplySnapshot(row, context);
             _logger.LogDebug(140, "Response started {Operation}", operation);
             var response = await _responses.GenerateResponseAsync(context, generation.Token);
 
             if (ReferenceEquals(row.Generation, generation) && !generation.IsCancellationRequested &&
-                _store.AddMessage(row.Id, MessageRole.Assistant, response) is { } completed)
+                await AppendMessageAsync(row, MessageRole.Assistant, response, generation.Token) is { } completed)
             {
                 ApplySnapshot(row, completed);
                 _logger.LogInformation(141, "Response complete {Operation} {DurationMs}", operation,
@@ -186,7 +365,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
     }
 
     [RelayCommand]
-    private void RenameConversation(ConversationItem? row)
+    private async Task RenameConversationAsync(ConversationItem? row)
     {
         if (row is null || _dialogs.RequestTitle(row.Title) is not { } title)
             return;
@@ -197,24 +376,37 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
             return;
         }
 
-        if (_store.RenameConversation(row.Id, title) is { } renamed)
+        try
         {
-            SetError(row, null);
-            ApplySnapshot(row, renamed);
+            var renamed = _history is null ? _store.RenameConversation(row.Id, title) : await _history.RenameAsync(row.Id, title);
+            if (renamed is not null && _conversations.Contains(row))
+            {
+                SetError(row, null);
+                ApplySnapshot(row, renamed);
+            }
         }
+        catch (Exception error) { ReportStorageFailure(error); }
     }
 
     [RelayCommand]
-    private void DeleteConversation(ConversationItem? row)
+    private async Task DeleteConversationAsync(ConversationItem? row)
     {
-        if (row is null || !_dialogs.ConfirmDelete(row.Title) || !_store.DeleteConversation(row.Id))
+        if (row is null || !_dialogs.ConfirmDelete(row.Title))
             return;
 
         CancelResponse(row);
+        try
+        {
+            if (!(_history is null ? _store.DeleteConversation(row.Id) : await _history.DeleteAsync(row.Id)))
+                return;
+        }
+        catch (Exception error) { ReportStorageFailure(error); return; }
         if (ReferenceEquals(row, SelectedConversation))
             SelectedConversation = _conversations.FirstOrDefault(item => !ReferenceEquals(item, row));
 
         _conversations.Remove(row);
+        if (_history is not null)
+            _historyOffset = 0;
     }
 
     [RelayCommand]
@@ -226,10 +418,11 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
 
     private void ApplySnapshot(ConversationItem row, Conversation conversation)
     {
-        row.Update(conversation);
+        row.Update(conversation with { Messages = _history is null ? conversation.Messages : [] });
         var oldIndex = _conversations.IndexOf(row);
-        var newIndex = GetHistoryIndex(row.Id);
-        if (oldIndex != newIndex)
+        var newIndex = _conversations.Count(other => other.Id != row.Id &&
+            (other.UpdatedAt > row.UpdatedAt || (other.UpdatedAt == row.UpdatedAt && other.Id.CompareTo(row.Id) > 0)));
+        if (oldIndex >= 0 && oldIndex != newIndex)
             _conversations.Move(oldIndex, newIndex);
 
         if (ReferenceEquals(row, SelectedConversation))
@@ -239,8 +432,27 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         }
     }
 
-    private int GetHistoryIndex(Guid id) =>
-        _store.GetConversations().TakeWhile(conversation => conversation.Id != id).Count();
+    private async Task<Conversation?> AppendMessageAsync(ConversationItem row, MessageRole role, string content, CancellationToken token)
+    {
+        if (_persistence is null)
+            return _store.AddMessage(row.Id, role, content);
+
+        var stored = await _persistence.PersistAsync(new ChatMessage(Guid.NewGuid(), row.Id, role, content, DateTimeOffset.UtcNow), token);
+        if (stored is null || _disposed || !_conversations.Contains(row))
+            return null;
+
+        row.Merge([stored]);
+        if (role == MessageRole.User && row.Draft == content)
+        {
+            row.Draft = "";
+            if (ReferenceEquals(row, SelectedConversation))
+                OnPropertyChanged(nameof(MessageInput));
+        }
+        if (ReferenceEquals(row, SelectedConversation))
+            OnPropertyChanged(nameof(HasMessages));
+
+        return await _persistence.ReadResponseContextAsync(row.Id, _pageSize, token);
+    }
 
     private static CancellationTokenSource? CancelResponse(ConversationItem row)
     {

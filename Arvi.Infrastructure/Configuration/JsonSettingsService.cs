@@ -134,6 +134,26 @@ public sealed class JsonSettingsService(IApplicationPaths paths, SettingsValidat
         _current = new(settings, notice is null ? SettingsStorageStatus.Ready : SettingsStorageStatus.Recovered, notice);
     }
 
+    internal static string SerializeSnapshot(AppSettings settings) => JsonSerializer.Serialize(settings, JsonOptions);
+    internal static AppSettings? DeserializeSnapshot(string value) => JsonSerializer.Deserialize<AppSettings>(value, JsonOptions);
+
+    internal async Task<AppSettings?> ReadLegacyForImportAsync(CancellationToken token)
+    {
+        var file = GetSettingsPath();
+        var primary = await ReadAsync(file, token).ConfigureAwait(false);
+        if (primary.Settings is not null)
+            return primary.Settings;
+        if (primary.State == FileState.Newer)
+            throw new InvalidDataException("The legacy settings version is unsupported.");
+
+        var backup = await ReadAsync(file + ".bak", token).ConfigureAwait(false);
+        if (backup.Settings is not null)
+            return backup.Settings;
+        if (primary.State == FileState.Missing && backup.State == FileState.Missing)
+            return null;
+        throw new InvalidDataException("The legacy settings could not be validated.");
+    }
+
     private async Task<(FileState State, AppSettings? Settings)> ReadAsync(string file, CancellationToken cancellationToken)
     {
         try
@@ -166,6 +186,10 @@ public sealed class JsonSettingsService(IApplicationPaths paths, SettingsValidat
             return settings is not null && validator.Validate(settings) is null
                 ? (FileState.Valid, settings)
                 : (FileState.Invalid, null);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return (FileState.Missing, null);
         }
         catch (FileNotFoundException)
         {

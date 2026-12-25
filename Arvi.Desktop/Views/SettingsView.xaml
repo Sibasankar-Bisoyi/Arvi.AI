@@ -158,10 +158,10 @@
                         <TextBlock Text="Offline" Style="{StaticResource SecondaryTextStyle}"/>
                     </HeaderedContentControl>
                     <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Settings storage">
-                        <TextBlock Text="Local JSON file" Style="{StaticResource SecondaryTextStyle}"/>
+                        <TextBlock Text="Local SQLite database" Style="{StaticResource SecondaryTextStyle}"/>
                     </HeaderedContentControl>
                     <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Conversation storage">
-                        <TextBlock Text="Current application session only" Style="{StaticResource SecondaryTextStyle}"/>
+                        <TextBlock Text="Local SQLite conversation history" Style="{StaticResource SecondaryTextStyle}"/>
                     </HeaderedContentControl>
                     <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="AI response mode">
                         <TextBlock Text="Simulation" Style="{StaticResource SecondaryTextStyle}"/>

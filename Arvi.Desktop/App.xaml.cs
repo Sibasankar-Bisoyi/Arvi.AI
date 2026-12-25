@@ -65,7 +65,7 @@ public partial class App : System.Windows.Application
                 services.AddSingleton<GlobalExceptionHandler>();
                 services.AddSingleton<SettingsValidator>();
                 services.AddSingleton<AtomicFileWriter>();
-                services.AddSingleton<ISettingsService, JsonSettingsService>();
+                services.AddSqliteApplicationSettings();
                 services.AddArviDatabase();
                 services.AddSingleton<ISystemThemePreference, WindowsThemeProvider>();
                 services.AddSingleton<IThemeService>(provider => new ThemeService(
@@ -138,7 +138,8 @@ public partial class App : System.Windows.Application
             await _host.StartAsync(_stopping.Token);
             Record(103, duration: (long)_runtime.Uptime.TotalMilliseconds);
             var settings = _settings = _host.Services.GetRequiredService<ISettingsService>();
-            await settings.InitializeAsync(_stopping.Token);
+            _initializeDatabase = settings.InitializeAsync(_stopping.Token);
+            await _initializeDatabase;
             Record(104, duration: (long)_runtime.Uptime.TotalMilliseconds, state: (int)settings.Current.Status);
             if (settings.Current.Status == SettingsStorageStatus.Recovered) Record(136);
             if (settings.Current.Status is SettingsStorageStatus.Unavailable or SettingsStorageStatus.UnsupportedVersion)
@@ -201,8 +202,6 @@ public partial class App : System.Windows.Application
 
         _runtime.CompleteStartup();
         Record(110, duration: (long)_runtime.Uptime.TotalMilliseconds);
-        if (_host is { } host)
-            _initializeDatabase = host.Services.GetRequiredService<IDatabaseInitializer>().InitializeAsync(_stopping.Token);
 
         if (_logging is { } logging && logging.ActiveSettings is { EnableFileLogging: true } preferences)
         {

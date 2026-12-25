@@ -7,6 +7,9 @@ namespace Arvi.Domain.Entities;
 public sealed record Conversation(Guid Id, string Title, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
                                   bool IsTitleManuallySet, ImmutableArray<ChatMessage> Messages)
 {
+    public bool IsArchived { get; init; }
+    public DateTimeOffset? LastMessageAt { get; init; }
+
     public const string DefaultTitle = "New conversation";
     public const int ManualTitleLimit = 100;
     private const int AutomaticTitleLimit = 40;

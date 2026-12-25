@@ -1,3 +1,6 @@
+using Arvi.Infrastructure.Configuration;
+using Arvi.Infrastructure.Persistence.Repositories;
+using Arvi.Infrastructure.Persistence.Services;
 using Arvi.Application.Interfaces;
 using Arvi.Infrastructure.Persistence;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,7 +23,20 @@ public static class DependencyInjection
             var readiness = provider.GetRequiredService<DatabaseReadiness>();
             SqliteDatabase.Configure(builder, provider.GetRequiredService<DatabasePathProvider>().Resolve(), options, readiness);
         });
-        services.AddScoped<DatabaseSession>();
+        services.AddSingleton<DatabaseSession>();
+        services.AddSingleton<IConversationRepository, ConversationRepository>();
+        services.AddSingleton<IMessageRepository, MessageRepository>();
+        services.AddSingleton<Arvi.Application.Services.ChatPersistenceService>();
+        services.AddSingleton<UserSettingsRepository>();
+        services.AddSingleton<IUserSettingsRepository>(provider => provider.GetRequiredService<UserSettingsRepository>());
+        return services;
+    }
+
+    public static IServiceCollection AddSqliteApplicationSettings(this IServiceCollection services)
+    {
+        services.AddSingleton<JsonSettingsService>();
+        services.AddSingleton<SettingsMigrationService>();
+        services.AddSingleton<ISettingsService, SqliteSettingsService>();
         return services;
     }
 }
