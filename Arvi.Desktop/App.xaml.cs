@@ -1,7 +1,11 @@
 ﻿using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Arvi.AI.Services;
+using Arvi.Application.Interfaces;
+using Arvi.Desktop.Services;
 using Arvi.Desktop.ViewModels;
+using Arvi.Infrastructure.Chat;
 
 namespace Arvi.Desktop;
 
@@ -14,6 +18,11 @@ public partial class App : System.Windows.Application
         _host = Host.CreateDefaultBuilder()
             .ConfigureServices((context, services) =>
             {
+                services.AddSingleton<IConversationStore, InMemoryConversationStore>();
+                services.AddSingleton<IChatResponseService, MockChatResponseService>();
+                services.AddSingleton<IChatDialogs, DialogService>();
+                services.AddSingleton<IChatClipboard, ClipboardService>();
+
                 // Register ViewModels
                 services.AddSingleton<MainViewModel>();
                 services.AddSingleton<DashboardViewModel>();
@@ -45,6 +54,7 @@ public partial class App : System.Windows.Application
     {
         using (_host)
         {
+            _host.Services.GetService<ChatViewModel>()?.Dispose();
             await _host.StopAsync();
         }
 

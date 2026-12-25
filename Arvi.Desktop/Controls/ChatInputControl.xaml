@@ -1,0 +1,79 @@
+<UserControl x:Class="Arvi.Desktop.Controls.ChatInputControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Border Background="{DynamicResource CardBackgroundBrush}" BorderThickness="1"
+            CornerRadius="12" Padding="9">
+        <Border.Style>
+            <Style TargetType="Border">
+                <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}"/>
+                <Style.Triggers>
+                    <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+        </Border.Style>
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid Margin="2,0,2,4">
+                <TextBox x:Name="Input" Style="{StaticResource ChatTextBoxStyle}"
+                         Text="{Binding MessageInput, UpdateSourceTrigger=PropertyChanged}"
+                         Padding="2,3" MinHeight="29" MaxHeight="120"
+                         AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                         PreviewKeyDown="InputKeyDown" LostKeyboardFocus="InputLostFocus"
+                         AutomationProperties.Name="Message Arvi"
+                         AutomationProperties.HelpText="Enter sends. Shift+Enter adds a new line."/>
+                <TextBlock Text="Message Arvi..." IsHitTestVisible="False" Margin="5,5,0,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryTextStyle}">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Text, ElementName=Input}" Value="">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
+
+            <DockPanel Grid.Row="1" LastChildFill="False">
+                <Button Style="{StaticResource ChatIconButtonStyle}" Content="&#xE723;"
+                        AutomationProperties.Name="Attach document" IsEnabled="False"
+                        ToolTipService.ShowOnDisabled="True"
+                        ToolTip="Document attachments will be available in a future version."/>
+                <Grid DockPanel.Dock="Right">
+                    <Button x:Name="SendButton" Content="Send" MinWidth="66"
+                            Command="{Binding SendMessageCommand}" Click="SendClicked">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource ChatPrimaryButtonStyle}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsGenerating}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <Button Content="Stop" MinWidth="66" Command="{Binding StopResponseCommand}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource ChatButtonStyle}">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsGenerating}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                </Grid>
+            </DockPanel>
+        </Grid>
+    </Border>
+</UserControl>

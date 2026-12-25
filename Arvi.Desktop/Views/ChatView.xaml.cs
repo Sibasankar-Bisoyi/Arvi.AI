@@ -1,8 +1,78 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
+using Arvi.Desktop.ViewModels;
+using Arvi.Domain.Entities;
+using Arvi.Domain.Enums;
 
 namespace Arvi.Desktop.Views;
 
 public partial class ChatView : UserControl
 {
-    public ChatView() => InitializeComponent();
+    private ChatViewModel? _viewModel;
+    private INotifyCollectionChanged? _messages;
+
+    public ChatView()
+    {
+        InitializeComponent();
+        Loaded += (_, _) => Observe(DataContext as ChatViewModel);
+        Unloaded += (_, _) => Observe(null);
+        DataContextChanged += (_, e) =>
+        {
+            if (IsLoaded)
+                Observe(e.NewValue as ChatViewModel);
+        };
+    }
+
+    private void Observe(ChatViewModel? viewModel)
+    {
+        if (_viewModel is not null)
+            _viewModel.PropertyChanged -= ConversationChanged;
+
+        _viewModel = viewModel;
+        if (_viewModel is not null)
+            _viewModel.PropertyChanged += ConversationChanged;
+
+        ObserveMessages();
+    }
+
+    private void ConversationChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ChatViewModel.SelectedConversation))
+            ObserveMessages();
+    }
+
+    private void ObserveMessages()
+    {
+        if (_messages is not null)
+            _messages.CollectionChanged -= MessageAdded;
+
+        _messages = _viewModel?.SelectedConversation?.Messages;
+        if (_messages is not null)
+        {
+            _messages.CollectionChanged += MessageAdded;
+            ScrollToLatest();
+        }
+    }
+
+    private void MessageAdded(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.NewItems?[0] is ChatMessage message &&
+            (message.Role == MessageRole.User || MessageScroll.ScrollableHeight - MessageScroll.VerticalOffset <= 48))
+        {
+            ScrollToLatest();
+        }
+    }
+
+    private void ScrollToLatest()
+    {
+        var conversation = _messages;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (IsLoaded && ReferenceEquals(_messages, conversation))
+                MessageScroll.ScrollToEnd();
+        }, DispatcherPriority.Loaded);
+    }
 }

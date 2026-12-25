@@ -12,6 +12,7 @@
     <SolidColorBrush x:Key="SecondaryTextBrush" Color="#A0A8B8"/>
     <SolidColorBrush x:Key="SuccessBrush" Color="#4ADE80"/>
     <SolidColorBrush x:Key="AccentBrush" Color="#6366F1"/>
+    <SolidColorBrush x:Key="ChatActionBrush" Color="#504CC9"/>
     <SolidColorBrush x:Key="CloseHoverBrush" Color="#C42B39"/>
 
     <SolidColorBrush x:Key="OrbRingBrush" Color="#6D72FB"/>

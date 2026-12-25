@@ -1,0 +1,72 @@
+<UserControl x:Class="Arvi.Desktop.Controls.ChatMessageControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:roles="clr-namespace:Arvi.Domain.Enums;assembly=Arvi.Domain"
+    x:Name="MessageControl">
+
+    <Grid Margin="0,0,0,14">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="1*"/>
+            <ColumnDefinition Width="3*"/>
+            <ColumnDefinition Width="1*"/>
+        </Grid.ColumnDefinitions>
+
+        <Border BorderThickness="1" BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                CornerRadius="12" Padding="12,7,12,10" Grid.ColumnSpan="2">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}"/>
+                    <Setter Property="HorizontalAlignment" Value="Left"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Role}" Value="{x:Static roles:MessageRole.User}">
+                            <Setter Property="Grid.Column" Value="1"/>
+                            <Setter Property="HorizontalAlignment" Value="Right"/>
+                            <Setter Property="Background" Value="{DynamicResource NavigationSelectedBrush}"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+
+            <StackPanel>
+                <DockPanel Margin="0,0,0,3">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource ChatIconButtonStyle}"
+                            Content="&#xE8C8;" AutomationProperties.Name="Copy Message" ToolTip="Copy Message"
+                            Margin="10,0,0,0" Command="{Binding CopyCommand, ElementName=MessageControl}"
+                            CommandParameter="{Binding}"/>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Width="20" Height="20" CornerRadius="10" Margin="0,0,7,0"
+                                Background="{DynamicResource ChatActionBrush}">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Role}" Value="{x:Static roles:MessageRole.User}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="A" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       FontSize="11" FontWeight="SemiBold"/>
+                        </Border>
+                        <TextBlock FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryTextStyle}">
+                                    <Setter Property="Text" Value="Arvi.AI"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Role}" Value="{x:Static roles:MessageRole.User}">
+                                            <Setter Property="Text" Value="You"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+                </DockPanel>
+
+                <TextBox Text="{Binding Content, Mode=OneWay}" Style="{StaticResource ChatTextBoxStyle}"
+                         IsReadOnly="True" VerticalScrollBarVisibility="Disabled"
+                         AutomationProperties.Name="Message text"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>
