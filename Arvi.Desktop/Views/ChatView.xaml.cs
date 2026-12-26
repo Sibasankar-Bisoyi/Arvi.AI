@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using System.Windows.Data;
 using Arvi.Desktop.ViewModels;
 using Arvi.Domain.Entities;
 using Arvi.Domain.Enums;
@@ -43,6 +44,12 @@ public partial class ChatView : UserControl
     {
         if (e.PropertyName == nameof(ChatViewModel.SelectedConversation))
             ObserveMessages();
+        else if (e.PropertyName is nameof(ChatViewModel.IsGenerating) or nameof(ChatViewModel.GenerationStatus) or nameof(ChatViewModel.StreamingPreview))
+        {
+            UpdatePlaceholder();
+            if (_viewModel?.AutoScroll == true && MessageScroll is { } scroll && scroll.ScrollableHeight - scroll.VerticalOffset <= 48)
+                ScrollToLatest();
+        }
     }
 
     private void ObserveMessages()
@@ -51,11 +58,29 @@ public partial class ChatView : UserControl
             _messages.CollectionChanged -= MessageAdded;
 
         _messages = _viewModel?.SelectedConversation?.Messages;
+        _transcript = new CompositeCollection();
+        if (_messages is System.Collections.IEnumerable messages)
+            _transcript.Add(new CollectionContainer { Collection = messages });
+        if (_viewModel?.SelectedConversation is { } row)
+            _transcript.Add(new CollectionContainer { Collection = row.UnsavedReplies });
+        MessageList.ItemsSource = _transcript;
+        UpdatePlaceholder();
         if (_messages is not null)
         {
             _messages.CollectionChanged += MessageAdded;
             ScrollToLatest();
         }
+    }
+
+    private CompositeCollection? _transcript;
+
+    private void UpdatePlaceholder()
+    {
+        if (_transcript is null || _viewModel?.SelectedConversation is not { } row) return;
+        if (_viewModel.IsGenerating && !_transcript.Contains(row.PendingReply))
+            _transcript.Add(row.PendingReply);
+        else if (!_viewModel.IsGenerating)
+            _transcript.Remove(row.PendingReply);
     }
 
     private ScrollViewer? MessageScroll => MessageList.Template.FindName("MessageScroll", MessageList) as ScrollViewer;

@@ -232,6 +232,7 @@ public sealed class ChatViewModelTests
         var send = view.SendMessageCommand.ExecuteAsync(null);
         var origin = view.SelectedConversation!;
         Assert.AreEqual("Partial", view.StreamingPreview);
+        Assert.AreEqual("Partial", origin.PendingReply.Content);
         Assert.AreEqual(1, chat.Store.GetConversation(origin.Id)!.Messages.Length);
 
         await view.NewChatCommand.ExecuteAsync(null);
@@ -250,7 +251,7 @@ public sealed class ChatViewModelTests
     }
 
     [TestMethod]
-    public async Task CancellingLocalStreamDropsPartialTextAndAllowsAnotherSend()
+    public async Task CancellingLocalStreamPreservesPartialTextAndAllowsAnotherSend()
     {
         var stream = new ControlledStream();
         using var chat = new ChatFixture(stream);
@@ -261,6 +262,10 @@ public sealed class ChatViewModelTests
         await send;
         Assert.IsNull(view.StreamingPreview);
         Assert.AreEqual(1, view.Messages.Count);
+        var partial = view.SelectedConversation!.UnsavedReplies.Single();
+        Assert.AreEqual(MessageStatus.Cancelled, partial.Status);
+        view.CopyMessageCommand.Execute(partial);
+        Assert.AreEqual("Partial", chat.Clipboard.Text);
         view.MessageInput = "Retry";
         var retry = view.SendMessageCommand.ExecuteAsync(null);
         stream.Complete();

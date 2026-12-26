@@ -39,6 +39,8 @@ public sealed class ConversationItem : ObservableObject
         }
     }
 
+    public ObservableCollection<ChatMessage> UnsavedReplies { get; } = [];
+    public StreamingReply PendingReply { get; } = new();
     internal string? StreamingPreview { get; set; }
     internal string Draft { get; set; } = "";
     internal string? Error { get; set; }

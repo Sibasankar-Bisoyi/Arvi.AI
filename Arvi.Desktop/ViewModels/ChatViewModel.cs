@@ -354,6 +354,8 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         using var generation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var operation = Guid.NewGuid();
         var started = Stopwatch.GetTimestamp();
+        row.PendingReply.Content = "";
+        row.PendingReply.Status = "Preparing response...";
         row.Generation = generation;
         if (streaming is not null) _activeConversation = row;
         SetError(row, null);
@@ -381,6 +383,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
             var response = streaming is null
                 ? await _responses.GenerateResponseAsync(context, generation.Token)
                 : await ReadReplyAsync(row, context, streaming, model!, generation.Token);
+            generation.Token.ThrowIfCancellationRequested();
             persisting = true;
 
             if (ReferenceEquals(row.Generation, generation) && !generation.IsCancellationRequested &&
@@ -393,6 +396,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         }
         catch (OperationCanceledException) when (generation.IsCancellationRequested)
         {
+            if (!persisting) await SaveInterruptedReplyAsync(row, cancelled: true);
             _logger.LogDebug(142, "Response cancelled {Operation} {StateCode}", operation, _disposed ? 1 : 0);
         }
         catch (Exception exception)
@@ -406,6 +410,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
                 }
                 else
                 {
+                    await SaveInterruptedReplyAsync(row, cancelled: false);
                     _logger.LogWarning(143, "Chat response failed {Operation} {StateCode}", operation,
                         (int)((exception as LLMException)?.Code ?? Arvi.Application.Contracts.AI.LLMErrorCode.UnknownError));
                     SetError(row, exception is LLMException llmError ? llmError.Message :
@@ -425,11 +430,42 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         }
     }
 
+    private async Task SaveInterruptedReplyAsync(ConversationItem row, bool cancelled)
+    {
+        if (string.IsNullOrWhiteSpace(row.StreamingPreview) || !_conversations.Contains(row)) return;
+        var content = row.StreamingPreview;
+        if (_persistence is not null)
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var stored = await _persistence.PersistInterruptedAsync(row.Id, content, cancelled, timeout.Token);
+                if (stored is not null)
+                {
+                    if (!_disposed && _conversations.Contains(row)) row.Merge([stored]);
+                    return;
+                }
+            }
+            catch (Exception error)
+            {
+                ReportStorageFailure(error);
+            }
+            SetError(row, "The interrupted response is available in this session but could not be saved.");
+        }
+        if (!_disposed && _conversations.Contains(row))
+            row.UnsavedReplies.Add(new ChatMessage(Guid.NewGuid(), row.Id, MessageRole.Assistant, content, DateTimeOffset.UtcNow)
+            {
+                Status = cancelled ? MessageStatus.Cancelled : MessageStatus.Failed
+            });
+    }
+
     [RelayCommand(CanExecute = nameof(CanStop))]
     private void StopResponse()
     {
         if (_activeConversation?.Generation is { } active)
         {
+            if (active.IsCancellationRequested) return;
+            _activeConversation.PendingReply.Status = "Stopping...";
             active.Cancel();
             UpdateGenerationState();
             return;
@@ -489,7 +525,17 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
     [RelayCommand]
     private void CopyMessage(ChatMessage? message)
     {
-        if (message is not null && !_clipboard.TryCopy(message.Content))
+        CopyText(message?.Content);
+    }
+
+    [ObservableProperty] private string? _copyFeedback;
+
+    [RelayCommand]
+    private void CopyText(string? content)
+    {
+        if (string.IsNullOrEmpty(content)) return;
+        CopyFeedback = _clipboard.TryCopy(content) ? "Copied to clipboard." : null;
+        if (CopyFeedback is null)
             SetError(SelectedConversation, "The clipboard is busy. Try copying again.");
     }
 

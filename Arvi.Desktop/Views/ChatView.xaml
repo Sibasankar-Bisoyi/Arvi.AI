@@ -1,5 +1,7 @@
 <UserControl x:Class="Arvi.Desktop.Views.ChatView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:vm="clr-namespace:Arvi.Desktop.ViewModels"
+    xmlns:entities="clr-namespace:Arvi.Domain.Entities;assembly=Arvi.Domain"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="clr-namespace:Arvi.Desktop.Controls">
 
@@ -90,12 +92,15 @@
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Style="{StaticResource ChatButtonStyle}" Content="Older messages"
                             Command="{Binding LoadOlderMessagesCommand}" Margin="8,0,0,0"/>
+                    <StackPanel>
+                    <TextBlock Text="{Binding RuntimeStatus}" Style="{StaticResource SecondaryTextStyle}" TextTrimming="CharacterEllipsis"/>
                     <TextBlock Text="{Binding ConversationTitle}" FontSize="20" FontWeight="SemiBold"
                            TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
                 </DockPanel>
             </Border>
 
-            <ItemsControl x:Name="MessageList" Grid.Row="1" ItemsSource="{Binding Messages}" MaxWidth="940"
+            <ItemsControl x:Name="MessageList" Grid.Row="1" MaxWidth="940"
                           Visibility="{Binding HasMessages, Converter={StaticResource VisibleWhenTrue}}"
                           VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                           VirtualizingPanel.ScrollUnit="Pixel">
@@ -111,13 +116,22 @@
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                        <DataTemplate>
+                <ItemsControl.Resources>
+                        <DataTemplate DataType="{x:Type entities:ChatMessage}">
                             <controls:ChatMessageControl
                                 CopyCommand="{Binding DataContext.CopyMessageCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                 ShowTimestamp="{Binding DataContext.ShowTimestamps, RelativeSource={RelativeSource AncestorType=ItemsControl}}"/>
                         </DataTemplate>
-                    </ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type vm:StreamingReply}">
+                        <Border Background="{DynamicResource CardBackgroundBrush}" CornerRadius="12" Padding="12" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="Arvi" FontWeight="SemiBold"/>
+                                <TextBox Text="{Binding Content, Mode=OneWay}" Style="{StaticResource ChatTextBoxStyle}" IsReadOnly="True"/>
+                                <TextBlock Text="{Binding Status}" Style="{StaticResource SecondaryTextStyle}" AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.Resources>
             </ItemsControl>
 
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
@@ -158,22 +172,6 @@
                     <ComboBox ItemsSource="{Binding AvailableModels}" SelectedItem="{Binding SelectedModel}"
                               IsEnabled="{Binding CanChangeModel}" AutomationProperties.Name="Local model"/>
                 </DockPanel>
-                <ScrollViewer MaxHeight="144" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <ScrollViewer.Style>
-                        <Style TargetType="ScrollViewer">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding StreamingPreview}" Value="{x:Null}">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </ScrollViewer.Style>
-                    <TextBlock Text="{Binding StreamingPreview}" TextWrapping="Wrap"
-                               Style="{StaticResource SecondaryTextStyle}" Margin="8,4"/>
-                </ScrollViewer>
-                <TextBlock Text="{Binding GenerationStatus}" Style="{StaticResource SecondaryTextStyle}"
-                           AutomationProperties.LiveSetting="Polite" Margin="0,0,0,6"
-                           Visibility="{Binding IsGenerating, Converter={StaticResource VisibleWhenTrue}}"/>
                 <TextBlock Text="{Binding ErrorMessage}" AutomationProperties.LiveSetting="Polite">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryTextStyle}">
@@ -187,8 +185,7 @@
                     </TextBlock.Style>
                 </TextBlock>
                 <controls:ChatInputControl/>
-                <TextBlock Text="{Binding RuntimeStatus}" Style="{StaticResource SecondaryTextStyle}"
-                           TextAlignment="Center" FontSize="12" Margin="0,7,0,0"/>
+                <TextBlock Text="{Binding CopyFeedback}" Style="{StaticResource SecondaryTextStyle}" AutomationProperties.LiveSetting="Polite"/>
             </StackPanel>
         </Grid>
     </Grid>

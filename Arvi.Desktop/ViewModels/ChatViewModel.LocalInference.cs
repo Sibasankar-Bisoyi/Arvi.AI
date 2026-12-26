@@ -164,6 +164,9 @@ public sealed partial class ChatViewModel
     private async Task<string> ReadReplyAsync(ConversationItem row, Conversation context,
         IStreamingChatResponseService streaming, string model, CancellationToken token)
     {
+        row.PendingReply.Content = "";
+        row.PendingReply.Status = "Thinking...";
+        OnPropertyChanged(nameof(GenerationStatus));
         var answer = new StringBuilder();
         var lastRender = Stopwatch.GetTimestamp();
         var finished = false;
@@ -173,7 +176,8 @@ public sealed partial class ChatViewModel
             var (handle, budget) = await managed.SubmitAsync(context, model, token);
             _scheduledRequest = handle;
             OnPropertyChanged(nameof(GenerationStatus));
-            _ = ObserveStartAsync(handle);
+            if (handle.Status == InferenceRequestStatus.Waiting) row.PendingReply.Status = "Waiting in queue...";
+            _ = ObserveStartAsync(handle, row);
             chunks = ChatResponseService.ReadCompletedStreamAsync(handle, token);
             _logger.LogInformation(146, "Context budget {EstimatedPromptTokens} {ContextLength} {IncludedTurns}",
                 budget.EstimatedPrompt, budget.ContextLength, budget.IncludedTurns);
@@ -190,7 +194,9 @@ public sealed partial class ChatViewModel
                 if (answer.Length > 0 && (row.StreamingPreview is null || chunk.Done ||
                     Stopwatch.GetElapsedTime(lastRender) >= TimeSpan.FromMilliseconds(60)))
                 {
-                    row.StreamingPreview = answer.ToString();
+                    row.PendingReply.Content = answer.ToString();
+                    row.PendingReply.Status = "Generating...";
+                    row.StreamingPreview = row.PendingReply.Content;
                     if (ReferenceEquals(row, SelectedConversation)) OnPropertyChanged(nameof(StreamingPreview));
                     lastRender = Stopwatch.GetTimestamp();
                 }
@@ -207,6 +213,8 @@ public sealed partial class ChatViewModel
         }
         finally
         {
+            row.PendingReply.Content = answer.ToString();
+            row.StreamingPreview = answer.Length == 0 ? null : row.PendingReply.Content;
             _scheduledRequest = null;
             OnPropertyChanged(nameof(GenerationStatus));
         }
@@ -214,9 +222,9 @@ public sealed partial class ChatViewModel
             throw new LLMException(LLMErrorCode.StreamInterrupted);
     }
 
-    private async Task ObserveStartAsync(InferenceHandle handle)
+    private async Task ObserveStartAsync(InferenceHandle handle, ConversationItem row)
     {
-        await handle.Started;
-        if (ReferenceEquals(handle, _scheduledRequest)) OnPropertyChanged(nameof(GenerationStatus));
+        if (await handle.Started && ReferenceEquals(handle, _scheduledRequest) && row.PendingReply.Status == "Waiting in queue...")
+            row.PendingReply.Status = "Thinking...";
     }
 }
