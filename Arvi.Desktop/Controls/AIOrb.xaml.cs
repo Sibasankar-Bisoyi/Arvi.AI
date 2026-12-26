@@ -10,7 +10,9 @@ public enum AIOrbState
     Listening,
     Thinking,
     Speaking,
-    Error
+    Error,
+    Generating,
+    Stopping
 }
 
 public partial class AIOrb : UserControl
@@ -47,13 +49,14 @@ public partial class AIOrb : UserControl
             StopPulse();
         };
         IsVisibleChanged += (_, _) => UpdatePulse();
+        IsEnabledChanged += (_, _) => UpdatePulse();
     }
 
     private void WindowStateChanged(object? sender, EventArgs e) => UpdatePulse();
 
     private void UpdatePulse()
     {
-        if (IsLoaded && IsVisible && _window?.WindowState != WindowState.Minimized)
+        if (IsLoaded && IsVisible && IsEnabled && _window?.WindowState != WindowState.Minimized)
         {
             if (!_animating)
             {

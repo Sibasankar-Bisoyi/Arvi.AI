@@ -28,6 +28,7 @@
         </Grid>
 
         <controls:AIOrb Grid.Row="2" Width="232" MaxHeight="248" Margin="0,14,6,0"
+                        State="{Binding Chat.OrbState}"
                         HorizontalAlignment="Right" VerticalAlignment="Bottom"/>
 
         <TextBlock Grid.Row="3" Style="{StaticResource SecondaryTextStyle}" FontSize="13"

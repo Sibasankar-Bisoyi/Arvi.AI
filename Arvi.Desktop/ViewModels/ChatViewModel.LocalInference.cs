@@ -176,6 +176,7 @@ public sealed partial class ChatViewModel
         _localBusy = true;
         _activeConversation = row;
         row.Generation = generation;
+        ClearOrbError();
         row.StreamingPreview = null;
         row.PendingReply.Content = "";
         row.PendingReply.Status = "Preparing replacement...";
@@ -215,6 +216,7 @@ public sealed partial class ChatViewModel
                     row.StreamingPreview = text;
                     row.PendingReply.Content = text;
                     row.PendingReply.Status = "Generating...";
+                    UpdateOrbState();
                     if (ReferenceEquals(row, SelectedConversation)) OnPropertyChanged(nameof(StreamingPreview));
                 }, (handle, budget) =>
                 {
@@ -265,11 +267,13 @@ public sealed partial class ChatViewModel
             {
                 if (result.Error is { } failure) ReportStorageFailure(failure);
                 SetError(row, "Chat history could not be saved. Check Diagnostics.");
+                if (!result.Cancelled) ShowOrbError();
             }
             else if (!result.Cancelled && result.Error is { } error)
             {
                 _logger.LogWarning(143, "Chat response failed {Operation}", operation);
                 SetError(row, error is LLMException llmError ? llmError.Message : "Arvi could not generate a response.");
+                ShowOrbError();
             }
         }
         finally
@@ -306,6 +310,7 @@ public sealed partial class ChatViewModel
         {
             await foreach (var chunk in chunks.WithCancellation(token))
             {
+                token.ThrowIfCancellationRequested();
                 if (answer.Length + chunk.Content.Length > 120_000)
                     throw new LLMException(LLMErrorCode.InvalidResponse);
                 answer.Append(chunk.Content);
@@ -315,6 +320,7 @@ public sealed partial class ChatViewModel
                     row.PendingReply.Content = answer.ToString();
                     row.PendingReply.Status = "Generating...";
                     row.StreamingPreview = row.PendingReply.Content;
+                    UpdateOrbState();
                     if (ReferenceEquals(row, SelectedConversation)) OnPropertyChanged(nameof(StreamingPreview));
                     lastRender = Stopwatch.GetTimestamp();
                 }

@@ -168,17 +168,6 @@ public sealed class ChatPersistenceService(IConversationRepository conversations
         }
     }
 
-    public Task<ChatMessage?> PersistAsync(ChatMessage message, CancellationToken token = default) =>
-        messages.AddAsync(message, token);
-
-    public Task<ChatMessage?> PersistInterruptedAsync(Guid conversationId, string content, bool cancelled,
-        CancellationToken token = default) =>
-        messages.AddAsync(new ChatMessage(Guid.NewGuid(), conversationId, Arvi.Domain.Enums.MessageRole.Assistant,
-            content, DateTimeOffset.UtcNow)
-        {
-            Status = cancelled ? Arvi.Domain.Enums.MessageStatus.Cancelled : Arvi.Domain.Enums.MessageStatus.Failed
-        }, token);
-
     private async Task<Conversation?> ReadResponseContextAsync(ChatMessage anchor, int pageSize, CancellationToken token)
     {
         var conversation = await conversations.GetAsync(anchor.ConversationId, token).ConfigureAwait(false);

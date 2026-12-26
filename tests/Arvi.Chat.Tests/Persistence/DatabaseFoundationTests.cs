@@ -1,5 +1,6 @@
 using Arvi.Chat.Tests.Settings;
 using Arvi.Desktop.Services;
+using Arvi.Desktop.Controls;
 using Arvi.Desktop.ViewModels;
 using Arvi.Infrastructure.Chat;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -596,6 +597,50 @@ public sealed class DatabaseFoundationTests
     }
 
     [TestMethod]
+    public async Task RestoredConversationContinuesWithOnlyItsPersistedContext()
+    {
+        using var profile = new DatabaseProfile();
+        Guid selectedId;
+        using (var first = profile.BuildServices())
+        {
+            Assert.AreEqual(DatabaseStatus.Ready, (await first.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+            var history = first.GetRequiredService<IConversationRepository>();
+            var other = await history.CreateAsync();
+            var selected = await history.CreateAsync();
+            selectedId = selected.Id;
+            var messages = first.GetRequiredService<IMessageRepository>();
+            await messages.AddAsync(new(Guid.NewGuid(), other.Id, MessageRole.User, "Other private fact", DateTimeOffset.UtcNow));
+            var runtime = new LifecycleStream("success");
+            runtime.Release.TrySetResult();
+            var chat = first.GetRequiredService<Arvi.Application.Services.ChatPersistenceService>();
+            Assert.IsNotNull((await chat.RunTurnAsync(Guid.NewGuid(), selectedId, "My fruit is a pear", 48,
+                runtime, "test", _ => { }, _ => { }, null, default)).SavedReply);
+            await first.GetRequiredService<IUserSettingsRepository>().UpsertAsync(
+                new Dictionary<string, string> { ["chat.last-selection"] = selectedId.ToString("D") });
+        }
+
+        using var restarted = profile.BuildServices();
+        Assert.AreEqual(DatabaseStatus.Ready, (await restarted.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+        var secondRuntime = new LifecycleStream("success");
+        secondRuntime.Release.TrySetResult();
+        var repository = restarted.GetRequiredService<IMessageRepository>();
+        using var view = new ChatViewModel(new InMemoryConversationStore(), secondRuntime, new HistoryDialogs(),
+            new ClipboardService(), NullLogger<ChatViewModel>.Instance, new TestSettingsService(),
+            restarted.GetRequiredService<IConversationRepository>(), repository,
+            restarted.GetRequiredService<IUserSettingsRepository>());
+        await view.RefreshHistoryCommand.ExecuteAsync(null);
+        Assert.AreEqual(selectedId, view.SelectedConversation?.Id);
+        view.MessageInput = "Which fruit?";
+        await view.SendMessageCommand.ExecuteAsync(null);
+        CollectionAssert.AreEqual(new[] { "My fruit is a pear", "part remainder", "Which fruit?" },
+            secondRuntime.Context!.Messages.Select(message => message.Content).ToArray());
+        var saved = await repository.ListAsync(selectedId, null, 48);
+        CollectionAssert.AreEqual(new[] { MessageRole.User, MessageRole.Assistant, MessageRole.User, MessageRole.Assistant },
+            saved.Select(message => message.Role).ToArray());
+        Assert.AreEqual(4, saved.Select(message => message.SequenceNumber).Distinct().Count());
+    }
+
+    [TestMethod]
     public async Task PersistentChatCreatesOnFirstSendAndLocksNavigationThroughStop()
     {
         using var profile = new DatabaseProfile();
@@ -624,14 +669,17 @@ public sealed class DatabaseFoundationTests
         runtime.RejectValidation = false;
 
         var streamed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var orbStates = new System.Collections.Concurrent.ConcurrentQueue<AIOrbState>();
         view.PropertyChanged += (_, args) =>
         {
+            if (args.PropertyName == nameof(ChatViewModel.OrbState)) orbStates.Enqueue(view.OrbState);
             if (args.PropertyName == nameof(ChatViewModel.StreamingPreview) && view.StreamingPreview is not null)
                 streamed.TrySetResult();
         };
         view.MessageInput = "Title from first message";
         var send = view.SendMessageCommand.ExecuteAsync(null);
         await streamed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        CollectionAssert.AreEqual(new[] { AIOrbState.Thinking, AIOrbState.Generating }, orbStates.ToArray());
         var created = view.SelectedConversation!;
         Assert.AreEqual("Title from first message", created.Title);
         Assert.IsFalse(view.NewChatCommand.CanExecute(null));
@@ -644,6 +692,7 @@ public sealed class DatabaseFoundationTests
         try
         {
             await runtime.CleanupEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.AreEqual(AIOrbState.Stopping, view.OrbState);
             Assert.IsFalse(view.NewChatCommand.CanExecute(null));
             view.SelectedConversation = otherRow;
             Assert.AreSame(created, view.SelectedConversation);
@@ -653,6 +702,7 @@ public sealed class DatabaseFoundationTests
         Assert.AreEqual(2, (await history.ListAsync(0, 10)).Count);
         Assert.AreEqual(2, await messages.CountAsync(created.Id));
         Assert.AreEqual(MessageStatus.Cancelled, view.Messages[^1].Status);
+        Assert.AreEqual(AIOrbState.Idle, view.OrbState);
         Assert.IsTrue(view.NewChatCommand.CanExecute(null));
 
         reads.FailFor = other.Id;
@@ -707,13 +757,17 @@ public sealed class DatabaseFoundationTests
         Assert.IsFalse(view.CopyMessageCommand.CanExecute(placeholder));
         Assert.IsFalse(view.RegenerateCommand.CanExecute(placeholder));
         var streamed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var orbIdle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         view.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(ChatViewModel.StreamingPreview) && view.StreamingPreview == "part")
                 streamed.TrySetResult();
+            if (args.PropertyName == nameof(ChatViewModel.OrbState) && view.OrbState == AIOrbState.Idle)
+                orbIdle.TrySetResult();
         };
         var run = view.RegenerateCommand.ExecuteAsync(original);
         await streamed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(AIOrbState.Generating, view.OrbState);
         Assert.AreEqual(original, await messages.GetAsync(original.Id));
         CollectionAssert.AreEqual(new[] { earlierUser.Id, earlierReply.Id, question.Id },
             runtime.Context!.Messages.Select(message => message.Id).ToArray());
@@ -730,6 +784,10 @@ public sealed class DatabaseFoundationTests
             : original;
         Assert.AreEqual(expected, view.Messages[^2]);
         Assert.IsFalse(view.IsGenerating);
+        if (outcome is "failure" or "length" or "write failure")
+            Assert.AreEqual(AIOrbState.Error, view.OrbState);
+        await orbIdle.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(AIOrbState.Idle, view.OrbState);
         Assert.IsNull(view.StreamingPreview);
         Assert.IsTrue(view.NewChatCommand.CanExecute(null));
         Assert.AreEqual(1, runtime.Disposals);
@@ -737,6 +795,45 @@ public sealed class DatabaseFoundationTests
         Assert.AreEqual(DatabaseStatus.Ready, (await restarted.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
         var restored = await restarted.GetRequiredService<IMessageRepository>().ListAsync(conversation.Id, null, 48);
         CollectionAssert.AreEqual(new[] { earlierUser, earlierReply, question, expected, subsequent }, restored.ToArray());
+    }
+
+    [TestMethod]
+    public async Task PreviousOrbErrorCannotResetANewGeneration()
+    {
+        using var profile = new DatabaseProfile();
+        using var services = profile.BuildServices();
+        Assert.AreEqual(DatabaseStatus.Ready, (await services.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+        var runtime = new LifecycleStream("failure");
+        runtime.Release.TrySetResult();
+        using var view = new ChatViewModel(new InMemoryConversationStore(), runtime, new HistoryDialogs(), new ClipboardService(),
+            NullLogger<ChatViewModel>.Instance, new TestSettingsService(), services.GetRequiredService<IConversationRepository>(),
+            services.GetRequiredService<IMessageRepository>());
+        view.MessageInput = "First";
+        await view.SendMessageCommand.ExecuteAsync(null);
+        Assert.AreEqual(AIOrbState.Error, view.OrbState);
+
+        runtime.Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var generating = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        view.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ChatViewModel.OrbState) && view.OrbState == AIOrbState.Generating)
+                generating.TrySetResult();
+        };
+        view.MessageInput = "Second";
+        var next = view.SendMessageCommand.ExecuteAsync(null);
+        try
+        {
+            await generating.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(TimeSpan.FromSeconds(1.7));
+            Assert.AreEqual(AIOrbState.Generating, view.OrbState);
+        }
+        finally
+        {
+            view.StopResponseCommand.Execute(null);
+            runtime.Release.TrySetResult();
+            await next.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        Assert.AreEqual(AIOrbState.Idle, view.OrbState);
     }
 
     private sealed class HistoryDialogs : IChatDialogs
@@ -765,7 +862,7 @@ public sealed class DatabaseFoundationTests
 
     private sealed class LifecycleStream(string outcome) : IStreamingChatResponseService
     {
-        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int Disposals { get; private set; }
         public Conversation? Context { get; private set; }
         public bool RejectValidation { get; set; }

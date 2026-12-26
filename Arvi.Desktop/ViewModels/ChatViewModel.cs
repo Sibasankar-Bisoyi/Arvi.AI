@@ -9,6 +9,7 @@ using System.Windows.Threading;
 using Arvi.Application.Interfaces;
 using Arvi.Application.Models.Settings;
 using Arvi.Desktop.Services;
+using Arvi.Desktop.Controls;
 using Arvi.Domain.Entities;
 using Arvi.Domain.Enums;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -45,6 +46,9 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
     private string _unassignedDraft = "";
     private string? _unassignedError;
     private bool _disposed;
+    private int _orbErrorRevision;
+    private bool _orbError;
+    [ObservableProperty] private AIOrbState _orbState;
 
     public ChatViewModel(IConversationStore store, IChatResponseService responses, IChatDialogs dialogs,
                          IChatClipboard clipboard, ILogger<ChatViewModel> logger, ISettingsService settings,
@@ -423,6 +427,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         row.PendingReply.Content = "";
         row.PendingReply.Status = "Preparing response...";
         row.Generation = generation;
+        ClearOrbError();
         if (streaming is not null || _history is not null) _activeConversation = row;
         SetError(row, null);
         UpdateGenerationState();
@@ -479,6 +484,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
                 {
                     ReportStorageFailure(exception);
                     SetError(row, "Chat history could not be saved. Check Diagnostics.");
+                    ShowOrbError();
                 }
                 else
                 {
@@ -487,6 +493,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
                         (int)((exception as LLMException)?.Code ?? Arvi.Application.Contracts.AI.LLMErrorCode.UnknownError));
                     SetError(row, exception is LLMException llmError ? llmError.Message :
                         "Arvi could not generate a response. You can send another message.");
+                    ShowOrbError();
                 }
             }
         }
@@ -662,12 +669,49 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
 
     private void UpdateGenerationState()
     {
+        UpdateOrbState();
         OnPropertyChanged(nameof(IsGenerating));
         OnPropertyChanged(nameof(CanStop));
         OnPropertyChanged(nameof(StreamingPreview));
         OnPropertyChanged(nameof(GenerationStatus));
         StopResponseCommand.NotifyCanExecuteChanged();
         UpdateSendAvailability();
+    }
+
+    private void UpdateOrbState()
+    {
+        var row = _activeConversation ?? SelectedConversation;
+        OrbState = _disposed ? AIOrbState.Idle :
+            row?.Generation?.IsCancellationRequested == true ? AIOrbState.Stopping :
+            _orbError ? AIOrbState.Error :
+            row?.Generation is null ? AIOrbState.Idle :
+            row.StreamingPreview is null ? AIOrbState.Thinking : AIOrbState.Generating;
+    }
+
+    private void ClearOrbError()
+    {
+        _orbErrorRevision++;
+        _orbError = false;
+    }
+
+    private void ShowOrbError()
+    {
+        if (_disposed) return;
+        _orbError = true;
+        UpdateOrbState();
+        _ = ResetOrbErrorAsync(++_orbErrorRevision, _lifetime.Token);
+    }
+
+    private async Task ResetOrbErrorAsync(int revision, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1.5), token);
+            if (_disposed || revision != _orbErrorRevision) return;
+            ClearOrbError();
+            UpdateOrbState();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     private void UpdateSendAvailability()
