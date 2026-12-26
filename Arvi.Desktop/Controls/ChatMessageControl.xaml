@@ -40,6 +40,19 @@
                             Content="&#xE8C8;" AutomationProperties.Name="Copy Message" ToolTip="Copy Message"
                             Margin="10,0,0,0" Command="{Binding CopyCommand, ElementName=MessageControl}"
                             CommandParameter="{Binding}"/>
+                    <Button DockPanel.Dock="Right" Content="Regenerate" Margin="10,0,0,0"
+                            Command="{Binding DataContext.RegenerateCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                            CommandParameter="{Binding}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource ChatButtonStyle}">
+                                <Style.Triggers>
+                                    <Trigger Property="IsEnabled" Value="False">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Border Width="20" Height="20" CornerRadius="10" Margin="0,0,7,0"
                                 Background="{DynamicResource ChatActionBrush}">

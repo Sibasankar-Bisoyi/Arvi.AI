@@ -9,6 +9,7 @@ using Arvi.Application.Contracts.AI;
 using Arvi.Application.Exceptions;
 using Arvi.Application.Interfaces;
 using Arvi.Domain.Entities;
+using Arvi.Domain.Enums;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 
@@ -161,8 +162,42 @@ public sealed partial class ChatViewModel
 
     private readonly CancellationTokenSource _lifetime = new();
 
+    private bool CanRegenerate(ChatMessage? message) =>
+        _persistence is not null && CanNavigateConversations && !_modelBusy && _preferencesReady &&
+        SelectedModelAvailable && message is { Role: MessageRole.Assistant, Status: not MessageStatus.Pending } &&
+        SelectedConversation is { IsDraft: false, Loaded: true } row && row.Id == message.ConversationId &&
+        row.Messages.LastOrDefault(item => item.Role == MessageRole.Assistant) == message;
+
+    [RelayCommand(CanExecute = nameof(CanRegenerate))]
+    private async Task RegenerateAsync(ChatMessage? message)
+    {
+        if (!CanRegenerate(message) || SelectedConversation is not { } row) return;
+        using var generation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _localBusy = true;
+        _activeConversation = row;
+        row.Generation = generation;
+        row.StreamingPreview = null;
+        row.PendingReply.Content = "";
+        row.PendingReply.Status = "Preparing replacement...";
+        SetError(row, null);
+        UpdateGenerationState();
+        try
+        {
+            await RunPersistentTurnAsync(row, Guid.NewGuid(), "", _selectedModel, generation.Token, message);
+        }
+        finally
+        {
+            row.Generation = null;
+            row.StreamingPreview = null;
+            _activeConversation = null;
+            _localBusy = false;
+            UpdateRuntimeState();
+            UpdateGenerationState();
+        }
+    }
+
     private async Task RunPersistentTurnAsync(ConversationItem row, Guid operation, string content,
-        string? model, CancellationToken token)
+        string? model, CancellationToken token, ChatMessage? replacement = null)
     {
         try
         {
@@ -170,7 +205,7 @@ public sealed partial class ChatViewModel
                 _responses, model, context =>
                 {
                     if (_disposed || !_conversations.Contains(row)) return;
-                    row.Merge(context.Messages);
+                    if (replacement is null) row.Merge(context.Messages);
                     ApplySnapshot(row, context);
                     row.PendingReply.Status = "Thinking...";
                     _logger.LogDebug(140, "Response started {Operation}", operation);
@@ -212,14 +247,18 @@ public sealed partial class ChatViewModel
                         if (ReferenceEquals(row, SelectedConversation)) OnPropertyChanged(nameof(MessageInput));
                     }
                     if (ReferenceEquals(row, SelectedConversation)) OnPropertyChanged(nameof(HasMessages));
-                }, createConversation: row.IsDraft);
+                }, createConversation: row.IsDraft, replacement: replacement);
 
             if (_disposed || !ReferenceEquals(row, SelectedConversation)) return;
             if (result.SavedReply is { } saved)
             {
-                row.Merge([saved]);
-                row.Touch(saved.CreatedAt);
-                MoveToHistoryPosition(row);
+                if (replacement is not null) row.ReplaceReply(saved);
+                else
+                {
+                    row.Merge([saved]);
+                    row.Touch(saved.CreatedAt);
+                    MoveToHistoryPosition(row);
+                }
             }
             if (result.UnsavedReply is { } unsaved) row.UnsavedReplies.Add(unsaved);
             if (result.StorageFailed)

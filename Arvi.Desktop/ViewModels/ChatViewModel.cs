@@ -674,6 +674,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         RenameConversationCommand.NotifyCanExecuteChanged();
         DeleteConversationCommand.NotifyCanExecuteChanged();
         SendMessageCommand.NotifyCanExecuteChanged();
+        RegenerateCommand.NotifyCanExecuteChanged();
     }
 
     public void Dispose()

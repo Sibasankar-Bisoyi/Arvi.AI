@@ -81,6 +81,19 @@ internal sealed class MessageRepository(DatabaseSession session) : IMessageRepos
     public Task<int> CountAsync(Guid conversationId, CancellationToken token = default) =>
         session.ExecuteAsync((db, ct) => db.Messages.CountAsync(item => item.ConversationId == conversationId, ct), token);
 
+    public Task<bool> ReplaceAssistantAsync(ChatMessage original, string content, CancellationToken token = default)
+    {
+        ValidateContent(content);
+        return session.ExecuteAsync(async (db, ct) =>
+            await db.Messages.Where(row => row.Id == original.Id && row.ConversationId == original.ConversationId &&
+                    row.Role == MessageRole.Assistant && row.Content == original.Content && row.Status == original.Status &&
+                    db.Conversations.Any(chat => chat.Id == row.ConversationId && !chat.IsArchived) &&
+                    !db.Messages.Any(later => later.ConversationId == row.ConversationId &&
+                        later.Role == MessageRole.Assistant && later.SequenceNumber > row.SequenceNumber))
+                .ExecuteUpdateAsync(update => update.SetProperty(row => row.Content, content)
+                    .SetProperty(row => row.Status, MessageStatus.Completed), ct) == 1, token);
+    }
+
     public Task<bool> UpdateStatusAsync(Guid id, MessageStatus status, CancellationToken token = default)
     {
         if (!Enum.IsDefined(status))

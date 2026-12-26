@@ -47,6 +47,16 @@ public sealed class ConversationItem : ObservableObject
     internal string? Error { get; set; }
     internal CancellationTokenSource? Generation { get; set; }
 
+    internal void ReplaceReply(ChatMessage replacement)
+    {
+        for (var index = 0; index < _messages.Count; index++)
+        {
+            if (_messages[index].Id != replacement.Id) continue;
+            _messages[index] = replacement;
+            return;
+        }
+    }
+
     internal void Touch(DateTimeOffset timestamp) => UpdatedAt = timestamp > UpdatedAt ? timestamp : UpdatedAt;
 
     internal void Update(Conversation conversation)

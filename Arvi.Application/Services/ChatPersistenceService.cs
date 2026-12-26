@@ -18,7 +18,7 @@ public sealed class ChatPersistenceService(IConversationRepository conversations
     public async Task<ChatTurnResult> RunTurnAsync(Guid requestId, Guid conversationId, string content, int pageSize,
         IChatResponseService responses, string? model, Action<Conversation> accepted,
         Action<string> preview, Action<InferenceHandle, ContextBudget>? queued, CancellationToken token,
-        Action<LLMStreamChunk>? completedChunk = null, Action<ChatMessage>? userSaved = null, bool createConversation = false)
+        Action<LLMStreamChunk>? completedChunk = null, Action<ChatMessage>? userSaved = null, bool createConversation = false, ChatMessage? replacement = null)
     {
         if (!await _generation.WaitAsync(0, token))
             return new(null, null, new LLMException(LLMErrorCode.InvalidRequest), false, false);
@@ -40,11 +40,30 @@ public sealed class ChatPersistenceService(IConversationRepository conversations
                 await streaming.ValidateAsync(model!, token);
 
             saving = true;
-            var user = new ChatMessage(requestId, conversationId, MessageRole.User, content, DateTimeOffset.UtcNow);
-            if (await (createConversation ? messages.AddFirstAsync(user, token) : messages.AddAsync(user, token)) is not { } storedUser)
-                return new(null, null, null, true, false);
-            userSaved?.Invoke(storedUser);
-            var context = await ReadResponseContextAsync(conversationId, pageSize, token);
+            Conversation? context;
+            if (replacement is null)
+            {
+                var user = new ChatMessage(requestId, conversationId, MessageRole.User, content, DateTimeOffset.UtcNow);
+                if (await (createConversation ? messages.AddFirstAsync(user, token) : messages.AddAsync(user, token)) is not { } storedUser)
+                    return new(null, null, null, true, false);
+                userSaved?.Invoke(storedUser);
+                context = await ReadResponseContextAsync(conversationId, pageSize, token);
+            }
+            else
+            {
+                var stored = await messages.GetAsync(replacement.Id, token);
+                if (stored != replacement || stored.ConversationId != conversationId || stored.Role != MessageRole.Assistant ||
+                    stored.Status == MessageStatus.Pending)
+                    return new(null, null, new LLMException(LLMErrorCode.InvalidRequest), false, false);
+
+                var conversation = await conversations.GetAsync(conversationId, token);
+                var preceding = await messages.ListAsync(conversationId, stored.SequenceNumber, pageSize, token);
+                var user = preceding.ToList().FindLastIndex(message => message.Role == MessageRole.User &&
+                    message.Status == MessageStatus.Completed);
+                if (conversation is not { IsArchived: false } || user < 0)
+                    return new(null, null, new LLMException(LLMErrorCode.InvalidRequest), false, false);
+                context = conversation with { Messages = preceding.Take(user + 1).ToImmutableArray() };
+            }
             if (context is null)
                 return new(null, null, null, false, false);
 
@@ -114,6 +133,19 @@ public sealed class ChatPersistenceService(IConversationRepository conversations
             }
 
             var response = answer.ToString();
+            if (replacement is not null)
+            {
+                if (status != MessageStatus.Completed)
+                    return new(null, null, inferenceError, false, status == MessageStatus.Cancelled);
+
+                saving = true;
+                using var replacementDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                replacementDeadline.CancelAfter(TimeSpan.FromSeconds(5));
+                var replaced = await messages.ReplaceAssistantAsync(replacement, response, replacementDeadline.Token);
+                return new(replaced ? replacement with { Content = response, Status = MessageStatus.Completed } : null,
+                    null, null, !replaced, false);
+            }
+
             if (string.IsNullOrWhiteSpace(response))
                 return new(null, null, inferenceError, false, status == MessageStatus.Cancelled);
 
