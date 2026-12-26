@@ -1,0 +1,34 @@
+<UserControl x:Class="Arvi.Desktop.Views.MicrophoneSettingsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Border Style="{StaticResource SettingsCardStyle}">
+        <StackPanel>
+            <Label Content="_Input device" Target="{Binding ElementName=Device}" Padding="0,0,0,4"/>
+            <DockPanel Margin="0,0,0,12">
+                <Button DockPanel.Dock="Right" Content="Refresh" Margin="8,0,0,0"
+                        Style="{StaticResource ChatButtonStyle}" Command="{Binding RefreshDevicesCommand}"/>
+                <ComboBox x:Name="Device" ItemsSource="{Binding DeviceChoices}" SelectedItem="{Binding SelectedDevice}"
+                          DisplayMemberPath="Name" IsEnabled="{Binding CanEdit}" MinHeight="32"/>
+            </DockPanel>
+            <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Allow Arvi.AI to capture audio">
+                <ToggleButton Style="{StaticResource SettingSwitchStyle}" IsChecked="{Binding AccessEnabled}"
+                              IsEnabled="{Binding CanEdit}" AutomationProperties.Name="Allow Arvi.AI to capture audio"/>
+            </HeaderedContentControl>
+            <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Mute microphone">
+                <ToggleButton Style="{StaticResource SettingSwitchStyle}" IsChecked="{Binding Muted}"
+                              IsEnabled="{Binding CanEdit}" AutomationProperties.Name="Mute microphone"/>
+            </HeaderedContentControl>
+            <TextBlock Text="Input level" Style="{StaticResource SecondaryTextStyle}"/>
+            <ProgressBar Minimum="0" Maximum="1" Value="{Binding InputLevel, Mode=OneWay}" Height="8" Margin="0,4,0,8"
+                         AutomationProperties.Name="Microphone input level"/>
+            <TextBlock Text="{Binding CaptureStatus}" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding Notice}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding DroppedFrames, StringFormat='Dropped audio packets or frames: {0}'}"
+                       Style="{StaticResource SecondaryTextStyle}"/>
+            <Button Content="{Binding TestLabel}" Style="{StaticResource ChatButtonStyle}" Margin="0,12,0,8"
+                    Command="{Binding ToggleTestCommand}"/>
+            <TextBlock Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap"
+                       Text="Microphone test audio is processed on this device and kept only in memory."/>
+        </StackPanel>
+    </Border>
+</UserControl>

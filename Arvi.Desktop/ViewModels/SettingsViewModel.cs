@@ -9,7 +9,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Arvi.Desktop.ViewModels;
 
-public enum SettingsCategory { General, Appearance, Chat, Runtime, Privacy, Diagnostics, DataStorage, About }
+public enum SettingsCategory { General, Appearance, Chat, Runtime, Privacy, Diagnostics, DataStorage, About, Microphone }
 public sealed record SettingsCategoryOption(SettingsCategory Category, string Label);
 
 public sealed partial class SettingsViewModel : BaseViewModel
@@ -33,7 +33,8 @@ public sealed partial class SettingsViewModel : BaseViewModel
                              SettingsSaveCoordinator? saveCoordinator = null, IStartupService? startup = null,
                              DiagnosticsViewModel? diagnostics = null, ErrorDialogService? errors = null,
                              ILogger<SettingsViewModel>? logger = null, DataStorageViewModel? dataStorage = null,
-                             InferenceSettingsViewModel? inferenceSettings = null)
+                             InferenceSettingsViewModel? inferenceSettings = null,
+                             MicrophoneSettingsViewModel? microphoneSettings = null)
     {
         _settings = settings;
         _validator = validator;
@@ -45,6 +46,7 @@ public sealed partial class SettingsViewModel : BaseViewModel
         Diagnostics = diagnostics;
         DataStorage = dataStorage;
         InferenceSettings = inferenceSettings;
+        MicrophoneSettings = microphoneSettings;
         _errors = errors;
         _logger = logger;
         _editorBase = settings.Current.Settings;
@@ -59,12 +61,14 @@ public sealed partial class SettingsViewModel : BaseViewModel
         new(SettingsCategory.Appearance, "Appearance"),
         new(SettingsCategory.Chat, "Chat"),
         new(SettingsCategory.Runtime, "AI Models"),
+        new(SettingsCategory.Microphone, "Microphone"),
         new(SettingsCategory.Privacy, "Privacy"),
         new(SettingsCategory.Diagnostics, "Diagnostics"),
         new(SettingsCategory.DataStorage, "Data & Storage"),
         new(SettingsCategory.About, "About")
     ];
     public InferenceSettingsViewModel? InferenceSettings { get; }
+    public MicrophoneSettingsViewModel? MicrophoneSettings { get; }
     public DataStorageViewModel? DataStorage { get; }
     public DiagnosticsViewModel? Diagnostics { get; }
     public IReadOnlyList<ApplicationLogLevel> LoggingLevels { get; } = Enum.GetValues<ApplicationLogLevel>();

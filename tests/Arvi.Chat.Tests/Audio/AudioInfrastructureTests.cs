@@ -1,0 +1,267 @@
+using System.Buffers.Binary;
+using Arvi.Application.Abstractions.Audio;
+using Arvi.Application.Interfaces;
+using Arvi.Application.Models.Settings;
+using Arvi.Application.Services;
+using Arvi.Domain.Audio;
+using Arvi.Windows.Audio;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Arvi.Chat.Tests.Audio;
+
+[TestClass]
+public sealed class AudioInfrastructureTests
+{
+    [DataTestMethod]
+    [DataRow(44100)]
+    [DataRow(48000)]
+    public void ResamplesStereoFloatAcrossArbitraryPacketBoundaries(int rate)
+    {
+        var input = new byte[rate * 8];
+        for (var offset = 0; offset < input.Length; offset += 8)
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(input.AsSpan(offset), 0.75f);
+            BinaryPrimitives.WriteSingleLittleEndian(input.AsSpan(offset + 4), -0.25f);
+        }
+        var converter = new AudioFormatConverter(new(rate, 2, 32, AudioEncoding.Float));
+        var frames = new List<byte[]>();
+        for (var offset = 0; offset < input.Length; offset += 701)
+            converter.Convert(input.AsSpan(offset, Math.Min(701, input.Length - offset)), frames.Add);
+
+        Assert.IsTrue(frames.Count is >= 48 and <= 50);
+        Assert.IsTrue(frames.All(frame => frame.Length == 640));
+        Assert.AreEqual(8192, BinaryPrimitives.ReadInt16LittleEndian(frames[^1]), 5);
+        Assert.AreNotSame(frames[0], frames[1]);
+    }
+
+    [TestMethod]
+    public void DownsamplingAttenuatesAudioAboveTheOutputNyquistLimit()
+    {
+        static double Level(int frequency)
+        {
+            var converter = new AudioFormatConverter(new(48000, 1, 32, AudioEncoding.Float));
+            var input = new byte[48000 * sizeof(float)];
+            for (var index = 0; index < 48000; index++)
+                BinaryPrimitives.WriteSingleLittleEndian(input.AsSpan(index * sizeof(float)),
+                    (float)(0.5 * Math.Sin(2 * Math.PI * frequency * index / 48000)));
+            var frames = new List<byte[]>();
+            converter.Convert(input, frames.Add);
+            return frames.Skip(3).SelectMany(frame => Enumerable.Range(0, 320)
+                .Select(index => Math.Abs((int)BinaryPrimitives.ReadInt16LittleEndian(frame.AsSpan(index * 2))))).Average();
+        }
+        Assert.IsTrue(Level(1000) > 9000);
+        Assert.IsTrue(Level(12000) < 100);
+    }
+
+    [TestMethod]
+    public void IncompleteNativeSamplesAndFramesSurviveUntilReset()
+    {
+        var converter = new AudioFormatConverter(AudioFormat.Speech);
+        var frames = new List<byte[]>();
+        converter.Convert(new byte[639], frames.Add);
+        Assert.IsEmpty(frames);
+        converter.Convert(new byte[1], frames.Add);
+        Assert.AreEqual(1, frames.Count);
+        converter.Convert(new byte[639], frames.Add);
+        converter.Reset();
+        converter.Convert(new byte[1], frames.Add);
+        Assert.AreEqual(1, frames.Count);
+        Assert.ThrowsException<NotSupportedException>(() => new AudioFormatConverter(new(0, 2, 32, AudioEncoding.Float)));
+        Assert.ThrowsException<NotSupportedException>(() => new AudioFormatConverter(new(48000, 2, 24, AudioEncoding.Float)));
+    }
+
+    [TestMethod]
+    public async Task BufferDropsOldestReportsGapAndClearsOnCompletion()
+    {
+        var buffer = new BoundedAudioBuffer(2);
+        buffer.Write([1], false);
+        buffer.Write([2], false);
+        buffer.Write([3], false);
+        Assert.AreEqual(2, buffer.Count);
+        Assert.AreEqual(1L, buffer.Dropped);
+        await using var frames = buffer.ReadAsync(default).GetAsyncEnumerator();
+        Assert.IsTrue(await frames.MoveNextAsync());
+        Assert.AreEqual(1L, frames.Current.Sequence);
+        Assert.IsTrue(frames.Current.Discontinuity);
+        buffer.Clear();
+        Assert.IsFalse(await frames.MoveNextAsync());
+        Assert.AreEqual(0, buffer.Count);
+    }
+
+    [TestMethod]
+    public async Task RepeatedConcurrentCaptureHonorsAccessAndDoesNotRestartOnUnmute()
+    {
+        var devices = new Devices();
+        var inputs = new List<Input>();
+        await using var service = new MicrophoneCaptureService(devices, id =>
+        {
+            Assert.IsNull(id);
+            var input = new Input();
+            inputs.Add(input);
+            return input;
+        });
+        await service.StartAsync();
+        Assert.AreEqual(AudioCaptureState.Disabled, service.Status.State);
+        Assert.IsEmpty(inputs);
+        await service.ConfigureAsync(new(Enabled: true));
+        for (var index = 0; index < 100; index++)
+        {
+            await Task.WhenAll(service.StartAsync(), service.StartAsync());
+            Assert.AreEqual(index + 1, inputs.Count);
+            Assert.AreEqual(AudioCaptureState.Capturing, service.Status.State);
+            await Task.WhenAll(service.StopAsync(), service.StopAsync());
+            Assert.IsTrue(inputs[^1].Disposed);
+            Assert.AreEqual(AudioCaptureState.Stopped, service.Status.State);
+        }
+        await service.StartAsync();
+        await service.ConfigureAsync(new(Enabled: true, Muted: true));
+        Assert.IsTrue(inputs[^1].Disposed);
+        Assert.AreEqual(AudioCaptureState.Muted, service.Status.State);
+        await service.StartAsync();
+        Assert.AreEqual(101, inputs.Count);
+        await service.ConfigureAsync(new(Enabled: true));
+        Assert.AreEqual(AudioCaptureState.Stopped, service.Status.State);
+        Assert.AreEqual(101, inputs.Count);
+    }
+
+    [TestMethod]
+    public async Task SessionCopiesNativeBufferAndEndsOldReaderOnStop()
+    {
+        var devices = new Devices();
+        var inputs = new List<Input>();
+        await using var service = new MicrophoneCaptureService(devices, id =>
+        {
+            Assert.AreEqual("saved", id);
+            var input = new Input();
+            inputs.Add(input);
+            return input;
+        });
+        await service.ConfigureAsync(new(true, EndpointId: "saved"));
+        await service.StartAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var reader = service.ReadFramesAsync(timeout.Token).GetAsyncEnumerator();
+        var native = Enumerable.Repeat((byte)0x40, 640).ToArray();
+        inputs[^1].Emit(native);
+        Array.Clear(native);
+        Assert.IsTrue(await reader.MoveNextAsync());
+        Assert.AreEqual(0x40, reader.Current.Pcm.Span[0]);
+        await service.StopAsync();
+        await service.StartAsync();
+        Assert.IsFalse(await reader.MoveNextAsync());
+        Assert.AreEqual(0, service.Status.BufferedFrames);
+    }
+
+    [TestMethod]
+    public async Task DeviceLossDefaultChangesCancellationAndPermissionDenialAreSafe()
+    {
+        var devices = new Devices();
+        var source = new Input();
+        await using var capture = new MicrophoneCaptureService(devices, _ => source);
+        await capture.ConfigureAsync(new(true));
+        using var cancellation = new CancellationTokenSource();
+        await capture.StartAsync(cancellation.Token);
+        cancellation.Cancel();
+        await WaitForAsync(() => capture.Status.State == AudioCaptureState.Stopped);
+        Assert.IsTrue(source.Disposed);
+
+        source = new Input();
+        await capture.StartAsync();
+        devices.Update(new AudioDevice("new", "New default", true, true));
+        await WaitForAsync(() => capture.Status.State == AudioCaptureState.DeviceUnavailable);
+        Assert.IsTrue(source.Disposed);
+        Assert.AreEqual(1, source.Starts);
+        Assert.AreEqual("new", (await devices.ListAsync()).Single().Id);
+
+        await using var denied = new MicrophoneCaptureService(devices, _ => throw new UnauthorizedAccessException("private identifier"));
+        await denied.ConfigureAsync(new(true));
+        await denied.StartAsync();
+        Assert.AreEqual(AudioCaptureState.Faulted, denied.Status.State);
+        StringAssert.Contains(denied.Status.Error, "privacy settings");
+        Assert.IsFalse(denied.Status.Error!.Contains("private identifier"));
+    }
+
+    [TestMethod]
+    public async Task MutingDuringDeviceOpenPreventsTheNativeSessionFromStarting()
+    {
+        var source = new Input();
+        var opening = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        await using var capture = new MicrophoneCaptureService(new Devices(), _ =>
+        {
+            opening.TrySetResult();
+            if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+            return source;
+        });
+        await capture.ConfigureAsync(new(true));
+        var starting = capture.StartAsync();
+        await opening.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var muting = capture.ConfigureAsync(new(true, true));
+        try { await WaitForAsync(() => capture.Status.State == AudioCaptureState.Stopping); }
+        finally { release.Set(); }
+        await Task.WhenAll(starting, muting).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(AudioCaptureState.Muted, capture.Status.State);
+        Assert.AreEqual(0, source.Starts);
+        Assert.IsTrue(source.Disposed);
+    }
+
+    [TestMethod]
+    public async Task MicrophonePreferencesPersistAndMalformedValuesFailClosed()
+    {
+        var repository = new Settings();
+        var store = new MicrophonePreferenceStore(repository);
+        Assert.AreEqual(new MicrophonePreferences(), await store.LoadAsync());
+        var preferences = new MicrophonePreferences(true, true, "endpoint-id");
+        await store.SaveAsync(preferences);
+        Assert.AreEqual(preferences, await new MicrophonePreferenceStore(repository).LoadAsync());
+        repository.Value = """{"Enabled":true,"EndpointId":" bad\nendpoint "}""";
+        Assert.AreEqual(new MicrophonePreferences(), await store.LoadAsync());
+        repository.Value = "{broken";
+        Assert.AreEqual(new MicrophonePreferences(), await store.LoadAsync());
+        await Assert.ThrowsExceptionAsync<ArgumentException>(() => store.SaveAsync(new(true, EndpointId: new string('x', 513))));
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (!condition()) await Task.Delay(10, deadline.Token);
+    }
+
+    private sealed class Devices : IAudioDeviceService
+    {
+        private AudioDevice[] _devices = [new("saved", "Microphone", true, true)];
+        public event EventHandler? DevicesChanged;
+        public Task<IReadOnlyList<AudioDevice>> ListAsync(CancellationToken token = default) =>
+            Task.FromResult<IReadOnlyList<AudioDevice>>(_devices);
+        public void Update(params AudioDevice[] devices)
+        {
+            _devices = devices;
+            DevicesChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private sealed class Input : IAudioInput
+    {
+        public string EndpointId => "saved";
+        public AudioFormat Format => AudioFormat.Speech;
+        public bool Disposed { get; private set; }
+        public int Starts { get; private set; }
+        public event Action<byte[], int>? Data;
+        public event Action<Exception?>? Ended { add { } remove { } }
+        public void Emit(byte[] buffer) => Data?.Invoke(buffer, buffer.Length);
+        public void Start() => Starts++;
+        public void Dispose() => Disposed = true;
+    }
+
+    private sealed class Settings : IUserSettingsRepository
+    {
+        public string? Value { get; set; }
+        public Task<string?> GetAsync(string key, CancellationToken token = default) => Task.FromResult(Value);
+        public Task<IReadOnlyDictionary<string, string>> ListAsync(CancellationToken token = default) => throw new NotSupportedException();
+        public Task UpsertAsync(IReadOnlyDictionary<string, string> values, CancellationToken token = default)
+        {
+            Value = values.Single().Value;
+            return Task.CompletedTask;
+        }
+        public Task<bool> RemoveAsync(string key, CancellationToken token = default) => throw new NotSupportedException();
+    }
+}

@@ -21,6 +21,8 @@
                             <TextBlock Text="{Binding Diagnostics.Snapshot.Health}" LineHeight="22" Style="{StaticResource SecondaryTextStyle}" Margin="0,0,10,0"/>
                             <TextBlock Grid.Column="1" Text="{Binding Diagnostics.Snapshot.Runtime}" LineHeight="22" Style="{StaticResource SecondaryTextStyle}"/>
                         </Grid>
+                        <TextBlock Text="{Binding Diagnostics.MicrophoneSummary}" TextWrapping="Wrap"
+                                   Style="{StaticResource SecondaryTextStyle}" Margin="0,8,0,0"/>
                     </StackPanel>
                 </Border>
                 <Border Style="{StaticResource SettingsCardStyle}">
@@ -135,6 +137,7 @@
             </Border>
         </DataTemplate>
 
+        <DataTemplate x:Key="MicrophoneSection"><local:MicrophoneSettingsView DataContext="{Binding MicrophoneSettings}"/></DataTemplate>
         <DataTemplate x:Key="RuntimeSection"><local:InferenceSettingsView DataContext="{Binding InferenceSettings}"/></DataTemplate>
 
         <DataTemplate x:Key="PrivacySection">
@@ -224,6 +227,9 @@
                                     <DataTrigger Binding="{Binding SelectedCategory}" Value="{x:Static vm:SettingsCategory.Runtime}">
                                         <Setter Property="ContentTemplate" Value="{StaticResource RuntimeSection}"/>
                                     </DataTrigger>
+                                    <DataTrigger Binding="{Binding SelectedCategory}" Value="{x:Static vm:SettingsCategory.Microphone}">
+                                        <Setter Property="ContentTemplate" Value="{StaticResource MicrophoneSection}"/>
+                                    </DataTrigger>
                                     <DataTrigger Binding="{Binding SelectedCategory}" Value="{x:Static vm:SettingsCategory.Privacy}">
                                         <Setter Property="ContentTemplate" Value="{StaticResource PrivacySection}"/>
                                     </DataTrigger>
@@ -249,6 +255,9 @@
             <Border.Style>
                 <Style TargetType="Border">
                     <Style.Triggers>
+                        <DataTrigger Binding="{Binding SelectedCategory}" Value="{x:Static vm:SettingsCategory.Microphone}">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
                         <DataTrigger Binding="{Binding SelectedCategory}" Value="{x:Static vm:SettingsCategory.Runtime}">
                             <Setter Property="Visibility" Value="Collapsed"/>
                         </DataTrigger>

@@ -836,6 +836,24 @@ public sealed class DatabaseFoundationTests
         Assert.AreEqual(AIOrbState.Idle, view.OrbState);
     }
 
+    [TestMethod]
+    public async Task MicrophoneAccessMuteAndEndpointSurviveSqliteRestart()
+    {
+        using var profile = new DatabaseProfile();
+        var expected = new MicrophonePreferences(true, true, "saved-endpoint");
+        using (var first = profile.BuildServices())
+        {
+            Assert.AreEqual(DatabaseStatus.Ready, (await first.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+            var preferenceStore = new Arvi.Application.Services.MicrophonePreferenceStore(first.GetRequiredService<IUserSettingsRepository>());
+            Assert.AreEqual(new MicrophonePreferences(), await preferenceStore.LoadAsync());
+            await preferenceStore.SaveAsync(expected);
+        }
+        using var restarted = profile.BuildServices();
+        Assert.AreEqual(DatabaseStatus.Ready, (await restarted.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+        var reloaded = new Arvi.Application.Services.MicrophonePreferenceStore(restarted.GetRequiredService<IUserSettingsRepository>());
+        Assert.AreEqual(expected, await reloaded.LoadAsync());
+    }
+
     private sealed class HistoryDialogs : IChatDialogs
     {
         public bool ConfirmDelete(string title) => throw new AssertFailedException("Delete dialog must not open.");

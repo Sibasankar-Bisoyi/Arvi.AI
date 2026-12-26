@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using Arvi.Application.Interfaces;
+using Arvi.Application.Abstractions.Audio;
 using Arvi.Desktop.Services;
 using Arvi.Desktop.Views;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -11,11 +12,13 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Arvi.Desktop.ViewModels;
 
-public sealed partial class DiagnosticsViewModel(IDiagnosticsService diagnostics, IChatClipboard clipboard, LLMHealthService? runtime = null) : BaseViewModel
+public sealed partial class DiagnosticsViewModel(IDiagnosticsService diagnostics, IChatClipboard clipboard,
+    LLMHealthService? runtime = null, IMicrophoneCaptureService? microphone = null) : BaseViewModel
 {
     [ObservableProperty] private DiagnosticSnapshot? _snapshot;
     [ObservableProperty] private string? _statusMessage;
     [ObservableProperty] private string? _runtimeSummary;
+    [ObservableProperty] private string? _microphoneSummary;
     public string LogDirectory => diagnostics.LogDirectory;
 
     public bool RequiresRestart(Arvi.Application.Models.Settings.LoggingSettings committed) =>
@@ -27,6 +30,11 @@ public sealed partial class DiagnosticsViewModel(IDiagnosticsService diagnostics
         try
         {
             Snapshot = await diagnostics.RefreshAsync();
+            if (microphone is not null)
+            {
+                var audio = microphone.Status;
+                MicrophoneSummary = $"Microphone {audio.State} · {audio.BufferedFrames} frames buffered · {audio.DroppedFrames} packets or frames dropped";
+            }
             if (runtime is not null)
             {
                 await runtime.RefreshAsync();
@@ -49,7 +57,9 @@ public sealed partial class DiagnosticsViewModel(IDiagnosticsService diagnostics
     {
         await RefreshDiagnosticsAsync();
         if (Snapshot is { } snapshot && StatusMessage is null)
-            StatusMessage = clipboard.TryCopy(RuntimeSummary is null ? snapshot.Summary : $"{snapshot.Summary}{Environment.NewLine}{RuntimeSummary}") ? "Diagnostic summary copied." : "The clipboard is unavailable.";
+            StatusMessage = clipboard.TryCopy(string.Join(Environment.NewLine,
+                new[] { snapshot.Summary, RuntimeSummary, MicrophoneSummary }.OfType<string>()))
+                ? "Diagnostic summary copied." : "The clipboard is unavailable.";
     }
 
     [RelayCommand]

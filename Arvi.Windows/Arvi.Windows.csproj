@@ -7,6 +7,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="NAudio.Core" />
+    <PackageReference Include="NAudio.Wasapi" />
     <ProjectReference Include="..\Arvi.Application\Arvi.Application.csproj" />
     <ProjectReference Include="..\Arvi.Domain\Arvi.Domain.csproj" />
   </ItemGroup>
