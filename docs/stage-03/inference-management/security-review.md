@@ -9,3 +9,7 @@ The additive migration preserves existing records and uses the existing SQLite v
 The direct and transitive dependency audit used dotnet package list with --vulnerable and --include-transitive. It returned no known vulnerable packages for the eight projects from the configured sources. This is an advisory snapshot, not a guarantee against unknown issues. No new NuGet dependencies were added in Step 3.
 
 Pending checks are the disconnected run and verification of the intended long-running runtime configuration. No elevated privileges or weakened security controls are required for normal use.
+
+## Final stabilization audit
+
+The refreshed direct/transitive advisory check reported no known vulnerabilities from the configured NuGet sources for all eight projects. The final review found no critical or high-severity issue in the exercised app paths. The main remaining operational risks are unauthenticated shared loopback access and the existing tray instance's cloud features, which its log still reported as enabled. The app continues to check an exact cached local GGUF tag and the controlled live tests used cloud disabled. No firewall, adapter, antivirus, database permissions, or tray-server configuration was altered. Actual disconnected operation is pending.

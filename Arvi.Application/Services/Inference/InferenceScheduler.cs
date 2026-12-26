@@ -187,11 +187,15 @@ public sealed class InferenceScheduler : IInferenceScheduler, IAsyncDisposable
                 // Reasoning is not consumed by application chat or stored in the queue.
                 token.ThrowIfCancellationRequested();
                 if (chunk.Content.Length > 65536) return (LLMErrorCode.InvalidResponse, null);
-                using var slow = new CancellationTokenSource(_backpressure, _clock);
-                using var write = CancellationTokenSource.CreateLinkedTokenSource(token, slow.Token);
-                try { await job.Output.Writer.WriteAsync(chunk with { Thinking = null }, write.Token).ConfigureAwait(false); }
-                catch (OperationCanceledException) when (slow.IsCancellationRequested && !token.IsCancellationRequested)
-                { return (LLMErrorCode.RequestCancelled, null); }
+                var output = chunk.Thinking is null ? chunk : chunk with { Thinking = null };
+                if (!job.Output.Writer.TryWrite(output))
+                {
+                    using var slow = new CancellationTokenSource(_backpressure, _clock);
+                    using var write = CancellationTokenSource.CreateLinkedTokenSource(token, slow.Token);
+                    try { await job.Output.Writer.WriteAsync(output, write.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (slow.IsCancellationRequested && !token.IsCancellationRequested)
+                    { return (LLMErrorCode.RequestCancelled, null); }
+                }
                 if (chunk.Done) return (null, chunk.Metrics);
             }
             return (LLMErrorCode.StreamInterrupted, null);

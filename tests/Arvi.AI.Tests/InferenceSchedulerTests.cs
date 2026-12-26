@@ -129,6 +129,35 @@ public sealed class InferenceSchedulerTests
         Assert.AreEqual(0, runtime.Active);
     }
 
+    [TestMethod]
+    public async Task ParallelCancellationAndCompletionPreserveTerminalAccounting()
+    {
+        for (var iteration = 0; iteration < 12; iteration++)
+        {
+            var runtime = new ControlledClient();
+            await using var scheduler = new InferenceScheduler(runtime, new() { Capacity = 8 });
+            var active = scheduler.Submit(Request("active"));
+            await runtime.Entered.Task.WaitAsync(Bound);
+            var queued = await Task.WhenAll(Enumerable.Range(0, 8)
+                .Select(index => Task.Run(() => scheduler.Submit(Request(index.ToString())))));
+            var removed = queued.Take(4).ToArray();
+            await Task.WhenAll(removed.Select(handle => handle.CancelAsync())).WaitAsync(Bound);
+            foreach (var handle in removed)
+                Assert.AreEqual(InferenceRequestStatus.Cancelled, (await handle.Completion.WaitAsync(Bound)).Status);
+            Assert.AreEqual(4, scheduler.Snapshot.Waiting);
+            var cancel = Task.Run(active.CancelAsync);
+            runtime.Release.TrySetResult();
+            await cancel.WaitAsync(Bound);
+            var results = await Task.WhenAll(queued.Select(handle => handle.Completion).Append(active.Completion)).WaitAsync(Bound);
+            Assert.IsTrue(results.All(result => result.Status is InferenceRequestStatus.Completed or InferenceRequestStatus.Cancelled));
+            Assert.AreEqual(9L, scheduler.Snapshot.Cancelled + scheduler.Snapshot.Completed);
+            Assert.AreEqual(0, scheduler.Snapshot.Active);
+            Assert.AreEqual(0, scheduler.Snapshot.Waiting);
+            Assert.AreEqual(1, runtime.Maximum);
+            Assert.AreEqual(5, runtime.Seen.Count);
+        }
+    }
+
     private sealed class ControlledClient : ILLMClient
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

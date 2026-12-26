@@ -84,11 +84,11 @@ public sealed partial class ChatViewModel
             if (_modelOperationStatus is { } status) return status;
             var snapshot = _runtime.Snapshot;
             if (!snapshot.Health.Available)
-                return snapshot.Health.Error is { } error ? new LLMException(error).Message : "Checking local Ollama�";
+                return snapshot.Health.Error is { } error ? new LLMException(error).Message : "Checking local Ollama...";
             if (!SelectedModelAvailable)
-                return $"Ollama {snapshot.Health.Version} � {_selectedModel} unavailable. Choose an installed model.";
+                return $"Ollama {snapshot.Health.Version} | {_selectedModel} unavailable. Choose an installed model.";
             var loaded = snapshot.Models.Any(model => model.Name == _selectedModel && model.Loaded == true);
-            return $"Ollama {snapshot.Health.Version} � {(loaded ? "Model loaded" : "Ready to load model")}";
+            return $"Ollama {snapshot.Health.Version} | {(loaded ? "Model loaded" : "Ready to load model")}";
         }
     }
 
@@ -143,7 +143,7 @@ public sealed partial class ChatViewModel
     {
         if (!CanManageModel || _scheduler is null || _selectedModel is not { } model) return;
         _modelBusy = true;
-        _modelOperationStatus = load ? "Loading model�" : "Unloading model�";
+        _modelOperationStatus = load ? "Loading model..." : "Unloading model...";
         UpdateRuntimeState();
         try
         {

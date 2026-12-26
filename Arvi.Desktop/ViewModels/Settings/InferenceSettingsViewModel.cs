@@ -42,14 +42,9 @@ public sealed partial class InferenceSettingsViewModel : BaseViewModel, IDisposa
         _models = models;
         _prompts = prompts;
         _dialogs = dialogs;
-        _capacity = scheduler.Snapshot.Capacity.ToString(CultureInfo.InvariantCulture);
+        _capacity = scheduler.Snapshot.Capacity.ToString(CultureInfo.CurrentCulture);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _timer.Tick += (_, _) =>
-        {
-            OnPropertyChanged(nameof(QueueStatus));
-            OnPropertyChanged(nameof(RuntimeStatus));
-            OnPropertyChanged(nameof(ModelDetails));
-        };
+        _timer.Tick += (_, _) => RefreshIndicators();
         PropertyChanged += (_, args) =>
         {
             if (_loading) return;
@@ -66,6 +61,24 @@ public sealed partial class InferenceSettingsViewModel : BaseViewModel, IDisposa
             }
             NotifyEditor();
         };
+    }
+
+    private string? _lastQueue;
+    private string? _lastRuntime;
+    private string? _lastModel;
+
+    private void RefreshIndicators()
+    {
+        NotifyChanged(ref _lastQueue, QueueStatus, nameof(QueueStatus));
+        NotifyChanged(ref _lastRuntime, RuntimeStatus, nameof(RuntimeStatus));
+        NotifyChanged(ref _lastModel, ModelDetails, nameof(ModelDetails));
+    }
+
+    private void NotifyChanged(ref string? previous, string value, string property)
+    {
+        if (previous == value) return;
+        previous = value;
+        OnPropertyChanged(property);
     }
 
     public string Endpoint => _options.BaseAddress;
@@ -87,7 +100,7 @@ public sealed partial class InferenceSettingsViewModel : BaseViewModel, IDisposa
             if (SelectedModel is not { } item) return "";
             var info = _health.Snapshot.Models.FirstOrDefault(model => model.Name == item.Name);
             return info is null ? "Model unavailable in the local inventory." :
-                $"{info.Bytes?.ToString("N0") ?? "Unknown"} bytes | {info.Quantization ?? "Unknown quantization"} | " +
+                $"{ModelSize(info.Bytes)} | {info.Quantization ?? "Unknown quantization"} | " +
                 $"{info.Parameters ?? "Unknown parameters"} | {(info.Loaded == true ? "Loaded" : "Unloaded")}";
         }
     }
@@ -98,6 +111,27 @@ public sealed partial class InferenceSettingsViewModel : BaseViewModel, IDisposa
     public bool CanSelectModel => !_modelDirty && !Busy;
     public bool CanSelectPrompt => !_promptDirty && !Busy;
     public bool CanEditModel => SelectedModel is not null && !Busy;
+    public bool CanSaveModel => CanEditModel && ModelValidation is null;
+    public bool CanSaveQueue => !Busy && int.TryParse(Capacity, NumberStyles.Integer, CultureInfo.CurrentCulture, out var value)
+        && value is >= 1 and <= 20;
+    public string? ModelValidation
+    {
+        get
+        {
+            if (SelectedModel is null) return null;
+            try { BuildModel(); return null; }
+            catch (LLMException error) { return error.Message; }
+        }
+    }
+
+    private static string ModelSize(long? bytes) => bytes switch
+    {
+        >= 1_000_000_000 => $"{bytes.Value / 1_000_000_000d:0.##} GB",
+        >= 1_000_000 => $"{bytes.Value / 1_000_000d:0.#} MB",
+        >= 1_000 => $"{bytes.Value / 1_000d:0.#} kB",
+        >= 0 => $"{bytes} B",
+        _ => "Unknown size"
+    };
     public bool CanSwitchInventory => !HasDrafts && !Busy;
     public bool CanResetPrompt => SelectedPrompt?.BuiltIn == true && !Busy;
     public bool CanDeletePrompt => SelectedPrompt is { BuiltIn: false } && !Busy;
@@ -144,6 +178,9 @@ public sealed partial class InferenceSettingsViewModel : BaseViewModel, IDisposa
         OnPropertyChanged(nameof(CanSelectModel));
         OnPropertyChanged(nameof(CanSelectPrompt));
         OnPropertyChanged(nameof(CanEditModel));
+        OnPropertyChanged(nameof(ModelValidation));
+        SaveModelCommand.NotifyCanExecuteChanged();
+        SaveQueueCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanSwitchInventory));
         OnPropertyChanged(nameof(HasDrafts));
         OnPropertyChanged(nameof(SupportsReasoning));
@@ -236,10 +273,10 @@ public sealed partial class InferenceSettingsViewModel : BaseViewModel, IDisposa
     [RelayCommand] private void ResetModel() => LoadModel(reset: true);
     [RelayCommand] private void DiscardModel() => LoadModel();
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanSaveModel))]
     private Task SaveModelAsync() => RunAsync(SaveModelCoreAsync);
 
-    private async Task SaveModelCoreAsync()
+    private ModelConfiguration BuildModel()
     {
         if (SelectedModel is not { } item) throw new LLMException(LLMErrorCode.InvalidModelConfiguration);
         var previous = item.Saved ?? _preferences.DefaultsFor(item.Name);
@@ -261,9 +298,16 @@ public sealed partial class InferenceSettingsViewModel : BaseViewModel, IDisposa
         };
         if (item.Runtime?.ContextLength is { } max && value.ContextLength > max)
             throw new LLMException(LLMErrorCode.InvalidModelConfiguration);
+        InferenceSettingsValidation.Validate(value);
+        return value;
+    }
+
+    private async Task SaveModelCoreAsync()
+    {
+        var value = BuildModel();
         await _preferences.SaveModelAsync(value);
         _modelDirty = false;
-        await ReloadAsync(item.Name);
+        await ReloadAsync(value.Model);
         Status = "Model configuration saved.";
     }
 
@@ -300,7 +344,7 @@ public sealed partial class InferenceSettingsViewModel : BaseViewModel, IDisposa
     private Task DeletePromptAsync() => RunAsync(async () =>
     {
         if (!CanDeleteSelectedPrompt() || SelectedPrompt is not { } prompt) return;
-        var confirm = new Views.ChoiceDialog("Delete prompt template", $"Delete �{prompt.Name}�?", "Delete", "Cancel", null)
+        var confirm = new Views.ChoiceDialog("Delete prompt template", $"Delete '{prompt.Name}'?", "Delete", "Cancel", null)
         { Owner = System.Windows.Application.Current.MainWindow };
         if (confirm.ShowDialog() != true) return;
         await _prompts.DeleteAsync(prompt.Id);
@@ -324,7 +368,7 @@ public sealed partial class InferenceSettingsViewModel : BaseViewModel, IDisposa
 
     private bool CanDeleteSelectedPrompt() => SelectedPrompt is { BuiltIn: false };
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanSaveQueue))]
     private Task SaveQueueAsync() => RunAsync(SaveQueueCoreAsync);
 
     private async Task SaveQueueCoreAsync()
@@ -373,10 +417,10 @@ public sealed partial class InferenceSettingsViewModel : BaseViewModel, IDisposa
         finally { Busy = false; }
     }
 
-    private static string Format<T>(T value) where T : IFormattable => value.ToString(null, CultureInfo.InvariantCulture);
-    private static int Integer(string text) => int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+    private static string Format<T>(T value) where T : IFormattable => value.ToString(null, CultureInfo.CurrentCulture);
+    private static int Integer(string text) => int.TryParse(text, NumberStyles.Integer, CultureInfo.CurrentCulture, out var value)
         ? value : throw new LLMException(LLMErrorCode.InvalidModelConfiguration);
-    private static double Decimal(string text) => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+    private static double Decimal(string text) => double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out var value)
         ? value : throw new LLMException(LLMErrorCode.InvalidModelConfiguration);
 
     public void Dispose() => _timer.Stop();

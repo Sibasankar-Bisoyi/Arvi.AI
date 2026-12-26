@@ -57,4 +57,24 @@ public sealed class ContextManagerTests
             new(ContextLength: 512, MaxOutputTokens: 300)));
         Assert.ThrowsException<LLMException>(() => _manager.Build(History(), "s", new()));
     }
+
+    [TestMethod]
+    public void LargeHistoryKeepsRecentPairsAndRejectsOversizedCurrentCode()
+    {
+        var current = Msg(MessageRole.User, "Current");
+        var rows = Enumerable.Range(0, 40).SelectMany(index => new[]
+        {
+            Msg(MessageRole.User, $"User {index}"), Msg(MessageRole.Assistant, $"Assistant {index}")
+        }).Append(current).ToArray();
+        var history = History(rows);
+        var result = _manager.Build(history, "System", new());
+        Assert.AreEqual(10, result.Budget.IncludedTurns);
+        Assert.AreEqual("User 30", result.Messages[1].Content);
+        Assert.AreEqual("Assistant 39", result.Messages[^2].Content);
+        Assert.AreEqual("Current", result.Messages[^1].Content);
+        Assert.AreEqual(81, history.Messages.Length);
+        var code = string.Concat(Enumerable.Repeat("var name = \"\u4f60\u597d\";\n", 200));
+        Assert.AreEqual(LLMErrorCode.ContextLimitExceeded, Assert.ThrowsException<LLMException>(() =>
+            _manager.Build(History(Msg(MessageRole.User, code)), "System", new())).Code);
+    }
 }
