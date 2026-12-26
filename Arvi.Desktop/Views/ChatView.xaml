@@ -31,7 +31,7 @@
                            Style="{StaticResource SecondaryTextStyle}"/>
 
                 <ListBox x:Name="History" Grid.Row="2" ItemsSource="{Binding Conversations}"
-                         SelectedItem="{Binding SelectedConversation, Mode=TwoWay}"
+                         SelectedItem="{Binding SelectedConversation, Mode=TwoWay}" IsEnabled="{Binding CanNavigateConversations}"
                          ItemContainerStyle="{StaticResource ConversationItemStyle}"
                          AutomationProperties.Name="Conversations" Background="Transparent"
                          BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">

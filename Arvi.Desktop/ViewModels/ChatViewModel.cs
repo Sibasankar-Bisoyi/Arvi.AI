@@ -91,16 +91,67 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
 
     public ReadOnlyObservableCollection<ConversationItem> Conversations { get; }
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Messages), nameof(ConversationTitle), nameof(HasMessages),
-                              nameof(MessageInput), nameof(ErrorMessage), nameof(StreamingPreview))]
     private ConversationItem? _selectedConversation;
+    private bool _selecting;
+    private bool _editingHistory;
+
+    public bool CanNavigateConversations => !_disposed && !_selecting && !_editingHistory && !_creating &&
+        (_history is null || (!_localBusy && !IsGenerating));
+
+    public ConversationItem? SelectedConversation
+    {
+        get => _selectedConversation;
+        set
+        {
+            if (ReferenceEquals(value, _selectedConversation)) return;
+            if (_history is null) SetActiveConversation(value);
+            else if (CanNavigateConversations) _ = SelectSavedConversationAsync(value);
+        }
+    }
+
+    private void SetActiveConversation(ConversationItem? value)
+    {
+        if (!SetProperty(ref _selectedConversation, value, nameof(SelectedConversation))) return;
+        OnPropertyChanged(nameof(Messages));
+        OnPropertyChanged(nameof(ConversationTitle));
+        OnPropertyChanged(nameof(HasMessages));
+        OnPropertyChanged(nameof(MessageInput));
+        OnPropertyChanged(nameof(ErrorMessage));
+        OnPropertyChanged(nameof(StreamingPreview));
+        OnSelectedConversationChanged(value);
+    }
+
+    private async Task SelectSavedConversationAsync(ConversationItem? row)
+    {
+        _selecting = true;
+        UpdateSendAvailability();
+        try
+        {
+            if (row is { Loaded: false } && _messages is not null)
+            {
+                HistoryStatus = "Loading messages...";
+                var page = await _messages.ListAsync(row.Id, null, _pageSize);
+                if (_disposed || !_conversations.Contains(row)) return;
+                row.Merge(page);
+                row.HasOlder = page.Count == _pageSize;
+                row.Loaded = true;
+            }
+            if (!_disposed) SetActiveConversation(row);
+        }
+        catch (Exception error) { if (!_disposed) ReportStorageFailure(error); }
+        finally
+        {
+            _selecting = false;
+            OnPropertyChanged(nameof(SelectedConversation));
+            UpdateSendAvailability();
+        }
+    }
 
     public IReadOnlyList<ChatMessage> Messages => SelectedConversation?.Messages ?? (IReadOnlyList<ChatMessage>)[];
     public string ConversationTitle => SelectedConversation?.Title ?? Conversation.DefaultTitle;
     public bool HasMessages => Messages.Count > 0;
     public bool IsGenerating => SelectedConversation?.Generation is not null;
-    public bool CanSend => !_disposed && !_creating && !IsGenerating && !_localBusy && !_modelBusy && _preferencesReady && SelectedModelAvailable && !string.IsNullOrWhiteSpace(MessageInput);
+    public bool CanSend => !_disposed && !_creating && !_selecting && !_editingHistory && !IsGenerating && !_localBusy && !_modelBusy && _preferencesReady && SelectedModelAvailable && !string.IsNullOrWhiteSpace(MessageInput);
     public string? ErrorMessage => SelectedConversation is { } row ? row.Error : _unassignedError;
     public bool EnterToSend => _preferences.EnterToSend;
     public bool ShowTimestamps => _preferences.ShowTimestamps;
@@ -145,12 +196,12 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         }
     }
 
-    partial void OnSelectedConversationChanged(ConversationItem? value)
+    private void OnSelectedConversationChanged(ConversationItem? value)
     {
         UpdateGenerationState();
         if (value is null || value.Loaded)
             HistoryStatus = null;
-        if (_history is not null && !_restoring)
+        if (_history is not null && !_restoring && value?.IsDraft != true)
             _ = LoadSelectionAsync(value, ++_selectionRevision);
     }
 
@@ -179,7 +230,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
                 await _history.GetAsync(id) is { IsArchived: false } selected && SelectedConversation is null && !_disposed)
             {
                 _restoring = true;
-                try { SelectedConversation = UpsertHistory(selected); }
+                try { SetActiveConversation(UpsertHistory(selected)); }
                 finally { _restoring = false; }
                 await LoadSelectionAsync(SelectedConversation, ++_selectionRevision, persist: false);
             }
@@ -257,29 +308,43 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         catch (Exception error) { if (!_disposed && revision == _selectionRevision) ReportStorageFailure(error); }
     }
 
-    [RelayCommand]
-    private async Task NewChatAsync()
+    [RelayCommand(CanExecute = nameof(CanNavigateConversations))]
+    private Task NewChatAsync()
     {
-        if (_creating)
-            return;
-        try { await CreateAndSelectConversationAsync(); }
-        catch (Exception error) { ReportStorageFailure(error); }
+        if (!CanNavigateConversations) return Task.CompletedTask;
+        if (_history is not null)
+        {
+            _unassignedDraft = "";
+            _unassignedError = null;
+            SetActiveConversation(null);
+            OnPropertyChanged(nameof(MessageInput));
+            OnPropertyChanged(nameof(ErrorMessage));
+            UpdateSendAvailability();
+        }
+        else
+        {
+            try { CreateAndSelectConversation(); }
+            catch (Exception error) { ReportStorageFailure(error); }
+        }
+        return Task.CompletedTask;
     }
 
-    private async Task<ConversationItem> CreateAndSelectConversationAsync(bool preserveDraft = false)
+    private ConversationItem CreateAndSelectConversation(bool preserveDraft = false)
     {
         _creating = true;
         UpdateSendAvailability();
         try
         {
-            var conversation = _history is null ? _store.CreateConversation() : await _history.CreateAsync();
-            var row = UpsertHistory(conversation);
+            var now = DateTimeOffset.UtcNow;
+            var row = _history is null
+                ? UpsertHistory(_store.CreateConversation())
+                : new ConversationItem(new Conversation(Guid.NewGuid(), Conversation.DefaultTitle, now, now, false, [])) { IsDraft = true };
             row.Loaded = true;
             if (preserveDraft)
                 row.Draft = _unassignedDraft;
             _unassignedDraft = "";
             _unassignedError = null;
-            SelectedConversation = row;
+            SetActiveConversation(row);
             return row;
         }
         finally
@@ -322,7 +387,8 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
             return;
         }
 
-        if (streaming is not null)
+        var ownsUi = streaming is not null || _history is not null;
+        if (ownsUi)
         {
             _localBusy = true;
             _modelOperationStatus = null;
@@ -331,7 +397,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         try { await SendToConversationAsync(content, streaming, model); }
         finally
         {
-            if (streaming is not null)
+            if (ownsUi)
             {
                 _activeConversation = null;
                 _localBusy = false;
@@ -347,7 +413,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         ConversationItem row;
         try
         {
-            row = SelectedConversation ?? await CreateAndSelectConversationAsync(creatingForSend);
+            row = SelectedConversation ?? CreateAndSelectConversation(creatingForSend);
         }
         catch (Exception error) { ReportStorageFailure(error); return; }
         if (_disposed) return;
@@ -357,7 +423,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         row.PendingReply.Content = "";
         row.PendingReply.Status = "Preparing response...";
         row.Generation = generation;
-        if (streaming is not null) _activeConversation = row;
+        if (streaming is not null || _history is not null) _activeConversation = row;
         SetError(row, null);
         UpdateGenerationState();
 
@@ -464,10 +530,12 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         }
     }
 
-    [RelayCommand]
+    private bool CanEditConversation(ConversationItem? row) => CanNavigateConversations && row is { IsDraft: false };
+
+    [RelayCommand(CanExecute = nameof(CanEditConversation))]
     private async Task RenameConversationAsync(ConversationItem? row)
     {
-        if (row is null || _dialogs.RequestTitle(row.Title) is not { } title)
+        if (!CanNavigateConversations || row is null || _dialogs.RequestTitle(row.Title) is not { } title)
             return;
 
         if (!Conversation.IsValidTitle(title))
@@ -476,6 +544,9 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
             return;
         }
 
+        if (!CanNavigateConversations) return;
+        _editingHistory = true;
+        UpdateSendAvailability();
         try
         {
             var renamed = _history is null ? _store.RenameConversation(row.Id, title) : await _history.RenameAsync(row.Id, title);
@@ -486,27 +557,39 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
             }
         }
         catch (Exception error) { ReportStorageFailure(error); }
+        finally { _editingHistory = false; UpdateSendAvailability(); }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanEditConversation))]
     private async Task DeleteConversationAsync(ConversationItem? row)
     {
-        if (row is null || !_dialogs.ConfirmDelete(row.Title))
+        if (!CanNavigateConversations || row is null || !_dialogs.ConfirmDelete(row.Title))
             return;
 
-        CancelResponse(row);
+        if (!CanNavigateConversations) return;
+        _editingHistory = true;
+        UpdateSendAvailability();
         try
         {
+            CancelResponse(row);
             if (!(_history is null ? _store.DeleteConversation(row.Id) : await _history.DeleteAsync(row.Id)))
                 return;
-        }
-        catch (Exception error) { ReportStorageFailure(error); return; }
-        if (ReferenceEquals(row, SelectedConversation))
-            SelectedConversation = _conversations.FirstOrDefault(item => !ReferenceEquals(item, row));
 
-        _conversations.Remove(row);
-        if (_history is not null)
-            _historyOffset = 0;
+            var selected = ReferenceEquals(row, SelectedConversation);
+            _conversations.Remove(row);
+            if (_history is not null) _historyOffset = 0;
+            if (selected)
+            {
+                SetActiveConversation(null);
+                if (_conversations.FirstOrDefault() is { } next)
+                {
+                    if (_history is null) SetActiveConversation(next);
+                    else await SelectSavedConversationAsync(next);
+                }
+            }
+        }
+        catch (Exception error) { ReportStorageFailure(error); }
+        finally { _editingHistory = false; UpdateSendAvailability(); }
     }
 
     [RelayCommand]
@@ -586,6 +669,10 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
     private void UpdateSendAvailability()
     {
         OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(CanNavigateConversations));
+        NewChatCommand.NotifyCanExecuteChanged();
+        RenameConversationCommand.NotifyCanExecuteChanged();
+        DeleteConversationCommand.NotifyCanExecuteChanged();
         SendMessageCommand.NotifyCanExecuteChanged();
     }
 

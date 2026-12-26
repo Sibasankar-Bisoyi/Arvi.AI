@@ -195,7 +195,16 @@ public sealed partial class ChatViewModel
                     (long?)chunk.Metrics?.Generation?.TotalMilliseconds, (long?)chunk.Metrics?.Total?.TotalMilliseconds,
                     chunk.FinishReason == "length" ? 1 : 0), userSaved: savedUser =>
                 {
-                    if (_disposed || !_conversations.Contains(row)) return;
+                    if (_disposed) return;
+                    if (row.IsDraft)
+                    {
+                        row.IsDraft = false;
+                        _conversations.Add(row);
+                        OnPropertyChanged(nameof(SelectedConversation));
+                        _historyOffset = 0;
+                        _ = LoadSelectionAsync(row, ++_selectionRevision);
+                    }
+                    if (!_conversations.Contains(row)) return;
                     row.Merge([savedUser]);
                     if (row.Draft == content)
                     {
@@ -203,9 +212,9 @@ public sealed partial class ChatViewModel
                         if (ReferenceEquals(row, SelectedConversation)) OnPropertyChanged(nameof(MessageInput));
                     }
                     if (ReferenceEquals(row, SelectedConversation)) OnPropertyChanged(nameof(HasMessages));
-                });
+                }, createConversation: row.IsDraft);
 
-            if (_disposed || !_conversations.Contains(row)) return;
+            if (_disposed || !ReferenceEquals(row, SelectedConversation)) return;
             if (result.SavedReply is { } saved)
             {
                 row.Merge([saved]);

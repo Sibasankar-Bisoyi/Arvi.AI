@@ -23,6 +23,7 @@ public sealed class ConversationItem : ObservableObject
     public ReadOnlyObservableCollection<ChatMessage> Messages { get; }
 
     internal DateTimeOffset UpdatedAt { get; private set; }
+    internal bool IsDraft { get; set; }
     internal bool Loaded { get; set; }
     internal bool HasOlder { get; set; }
 

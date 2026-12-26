@@ -1,3 +1,8 @@
+using Arvi.Chat.Tests.Settings;
+using Arvi.Desktop.Services;
+using Arvi.Desktop.ViewModels;
+using Arvi.Infrastructure.Chat;
+using Microsoft.Extensions.Logging.Abstractions;
 using Arvi.Application.Abstractions.Persistence;
 using Arvi.Application.Contracts.AI;
 using Arvi.Application.Exceptions;
@@ -520,11 +525,111 @@ public sealed class DatabaseFoundationTests
         Assert.IsTrue(messages[0].SequenceNumber < messages[1].SequenceNumber);
     }
 
+    [TestMethod]
+    public async Task PersistentChatCreatesOnFirstSendAndLocksNavigationThroughStop()
+    {
+        using var profile = new DatabaseProfile();
+        using var services = profile.BuildServices();
+        Assert.AreEqual(DatabaseStatus.Ready, (await services.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+        var history = services.GetRequiredService<IConversationRepository>();
+        var messages = services.GetRequiredService<IMessageRepository>();
+        var other = await history.CreateAsync();
+        await messages.AddAsync(new(Guid.NewGuid(), other.Id, MessageRole.User, "Other conversation", DateTimeOffset.UtcNow));
+        var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runtime = new LifecycleStream("cancel") { Cleanup = cleanup.Task, RejectValidation = true };
+        var reads = new SelectiveReadFailure(messages);
+        using var view = new ChatViewModel(new InMemoryConversationStore(), runtime, new HistoryDialogs(), new ClipboardService(),
+            NullLogger<ChatViewModel>.Instance, new TestSettingsService(), history, reads);
+        await view.RefreshHistoryCommand.ExecuteAsync(null);
+        var otherRow = view.Conversations.Single();
+        await view.NewChatCommand.ExecuteAsync(null);
+        await view.NewChatCommand.ExecuteAsync(null);
+        Assert.IsNull(view.SelectedConversation);
+        Assert.AreEqual(1, (await history.ListAsync(0, 10)).Count);
+
+        view.MessageInput = "Title from first message";
+        await view.SendMessageCommand.ExecuteAsync(null);
+        Assert.AreEqual(1, (await history.ListAsync(0, 10)).Count);
+        Assert.AreEqual("Title from first message", view.MessageInput);
+        runtime.RejectValidation = false;
+
+        var streamed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        view.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ChatViewModel.StreamingPreview) && view.StreamingPreview is not null)
+                streamed.TrySetResult();
+        };
+        view.MessageInput = "Title from first message";
+        var send = view.SendMessageCommand.ExecuteAsync(null);
+        await streamed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var created = view.SelectedConversation!;
+        Assert.AreEqual("Title from first message", created.Title);
+        Assert.IsFalse(view.NewChatCommand.CanExecute(null));
+        Assert.IsFalse(view.RenameConversationCommand.CanExecute(created));
+        Assert.IsFalse(view.DeleteConversationCommand.CanExecute(created));
+        await view.SendMessageCommand.ExecuteAsync(null);
+        view.SelectedConversation = otherRow;
+        Assert.AreSame(created, view.SelectedConversation);
+        view.StopResponseCommand.Execute(null);
+        try
+        {
+            await runtime.CleanupEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsFalse(view.NewChatCommand.CanExecute(null));
+            view.SelectedConversation = otherRow;
+            Assert.AreSame(created, view.SelectedConversation);
+        }
+        finally { cleanup.TrySetResult(); }
+        await send.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(2, (await history.ListAsync(0, 10)).Count);
+        Assert.AreEqual(2, await messages.CountAsync(created.Id));
+        Assert.AreEqual(MessageStatus.Cancelled, view.Messages[^1].Status);
+        Assert.IsTrue(view.NewChatCommand.CanExecute(null));
+
+        reads.FailFor = other.Id;
+        view.SelectedConversation = otherRow;
+        Assert.AreSame(created, view.SelectedConversation);
+        Assert.IsNotNull(view.HistoryStatus);
+        reads.FailFor = null;
+        var selected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        view.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ChatViewModel.SelectedConversation) && ReferenceEquals(view.SelectedConversation, otherRow))
+                selected.TrySetResult();
+        };
+        view.SelectedConversation = otherRow;
+        await selected.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual("Other conversation", view.Messages.Single().Content);
+    }
+
+    private sealed class HistoryDialogs : IChatDialogs
+    {
+        public bool ConfirmDelete(string title) => throw new AssertFailedException("Delete dialog must not open.");
+        public string? RequestTitle(string title) => throw new AssertFailedException("Rename dialog must not open.");
+    }
+
+    private sealed class SelectiveReadFailure(IMessageRepository inner) : IMessageRepository
+    {
+        public Guid? FailFor { get; set; }
+        public Task<ChatMessage?> AddAsync(ChatMessage message, CancellationToken token = default) => inner.AddAsync(message, token);
+        public Task<ChatMessage?> AddFirstAsync(ChatMessage message, CancellationToken token = default) => inner.AddFirstAsync(message, token);
+        public Task<ChatMessage?> GetAsync(Guid id, CancellationToken token = default) => inner.GetAsync(id, token);
+        public Task<int> CountAsync(Guid id, CancellationToken token = default) => inner.CountAsync(id, token);
+        public Task<bool> UpdateStatusAsync(Guid id, MessageStatus status, CancellationToken token = default) => inner.UpdateStatusAsync(id, status, token);
+        public Task<bool> UpdateContentAsync(Guid id, string content, CancellationToken token = default) => inner.UpdateContentAsync(id, content, token);
+        public Task<IReadOnlyList<ChatMessage>> ListAsync(Guid id, long? before, int limit, CancellationToken token = default) =>
+            id == FailFor ? Task.FromException<IReadOnlyList<ChatMessage>>(new IOException("Injected history read failure")) :
+                inner.ListAsync(id, before, limit, token);
+    }
+
     private sealed class LifecycleStream(string outcome) : IStreamingChatResponseService
     {
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int Disposals { get; private set; }
-        public Task ValidateAsync(string model, CancellationToken token) => Task.CompletedTask;
+        public bool RejectValidation { get; set; }
+        public Task? Cleanup { get; init; }
+        public TaskCompletionSource CleanupEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task ValidateAsync(string model, CancellationToken token) => RejectValidation
+            ? Task.FromException(new LLMException(LLMErrorCode.ModelNotFound)) : Task.CompletedTask;
         public Task<string> GenerateResponseAsync(Conversation conversation, CancellationToken token) =>
             throw new NotSupportedException();
         public async IAsyncEnumerable<LLMStreamChunk> StreamAsync(Conversation conversation, string model,
@@ -537,7 +642,12 @@ public sealed class DatabaseFoundationTests
                 if (outcome == "failure") throw new InvalidOperationException("Test runtime failed.");
                 yield return new(" remainder", null, true, null, "stop");
             }
-            finally { Disposals++; }
+            finally
+            {
+                CleanupEntered.TrySetResult();
+                if (Cleanup is not null) await Cleanup.WaitAsync(TimeSpan.FromSeconds(5));
+                Disposals++;
+            }
         }
     }
 

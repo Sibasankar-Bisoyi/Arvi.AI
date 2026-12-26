@@ -6,6 +6,7 @@ namespace Arvi.Application.Interfaces;
 public interface IMessageRepository
 {
     Task<ChatMessage?> AddAsync(ChatMessage message, CancellationToken token = default);
+    Task<ChatMessage?> AddFirstAsync(ChatMessage message, CancellationToken token = default);
     Task<ChatMessage?> GetAsync(Guid id, CancellationToken token = default);
     Task<IReadOnlyList<ChatMessage>> ListAsync(Guid conversationId, long? beforeSequence, int limit, CancellationToken token = default);
     Task<int> CountAsync(Guid conversationId, CancellationToken token = default);

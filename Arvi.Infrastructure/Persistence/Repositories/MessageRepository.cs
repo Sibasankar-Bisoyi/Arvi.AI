@@ -13,7 +13,16 @@ internal sealed class MessageRepository(DatabaseSession session) : IMessageRepos
             throw new ArgumentException("Enter a message of up to 262,144 characters.", nameof(content));
     }
 
-    public Task<ChatMessage?> AddAsync(ChatMessage message, CancellationToken token = default)
+    public Task<ChatMessage?> AddAsync(ChatMessage message, CancellationToken token = default) =>
+        AddCoreAsync(message, createConversation: false, token);
+
+    public Task<ChatMessage?> AddFirstAsync(ChatMessage message, CancellationToken token = default)
+    {
+        if (message.Role != MessageRole.User) throw new ArgumentException("The first message must be from the user.");
+        return AddCoreAsync(message, createConversation: true, token);
+    }
+
+    private Task<ChatMessage?> AddCoreAsync(ChatMessage message, bool createConversation, CancellationToken token)
     {
         ValidateContent(message.Content);
         if (message.Id == Guid.Empty || !Enum.IsDefined(message.Role) || !Enum.IsDefined(message.Status))
@@ -31,6 +40,12 @@ internal sealed class MessageRepository(DatabaseSession session) : IMessageRepos
             }
 
             var row = await db.Conversations.FindAsync([message.ConversationId], ct);
+            if (row is null && createConversation)
+            {
+                var now = DateTimeOffset.UtcNow;
+                row = new ConversationRow { Id = message.ConversationId, CreatedAt = now, UpdatedAt = now };
+                db.Conversations.Add(row);
+            }
             if (row is null || row.IsArchived)
                 return null;
 

@@ -18,7 +18,7 @@ public sealed class ChatPersistenceService(IConversationRepository conversations
     public async Task<ChatTurnResult> RunTurnAsync(Guid requestId, Guid conversationId, string content, int pageSize,
         IChatResponseService responses, string? model, Action<Conversation> accepted,
         Action<string> preview, Action<InferenceHandle, ContextBudget>? queued, CancellationToken token,
-        Action<LLMStreamChunk>? completedChunk = null, Action<ChatMessage>? userSaved = null)
+        Action<LLMStreamChunk>? completedChunk = null, Action<ChatMessage>? userSaved = null, bool createConversation = false)
     {
         if (!await _generation.WaitAsync(0, token))
             return new(null, null, new LLMException(LLMErrorCode.InvalidRequest), false, false);
@@ -41,7 +41,7 @@ public sealed class ChatPersistenceService(IConversationRepository conversations
 
             saving = true;
             var user = new ChatMessage(requestId, conversationId, MessageRole.User, content, DateTimeOffset.UtcNow);
-            if (await messages.AddAsync(user, token) is not { } storedUser)
+            if (await (createConversation ? messages.AddFirstAsync(user, token) : messages.AddAsync(user, token)) is not { } storedUser)
                 return new(null, null, null, true, false);
             userSaved?.Invoke(storedUser);
             var context = await ReadResponseContextAsync(conversationId, pageSize, token);
