@@ -39,6 +39,7 @@ public sealed class ConversationItem : ObservableObject
         }
     }
 
+    internal string? StreamingPreview { get; set; }
     internal string Draft { get; set; } = "";
     internal string? Error { get; set; }
     internal CancellationTokenSource? Generation { get; set; }

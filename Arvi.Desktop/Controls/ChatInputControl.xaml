@@ -53,7 +53,7 @@
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource ChatPrimaryButtonStyle}">
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsGenerating}" Value="True">
+                                    <DataTrigger Binding="{Binding CanStop}" Value="True">
                                         <Setter Property="Visibility" Value="Collapsed"/>
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -65,7 +65,7 @@
                             <Style TargetType="Button" BasedOn="{StaticResource ChatButtonStyle}">
                                 <Setter Property="Visibility" Value="Collapsed"/>
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsGenerating}" Value="True">
+                                    <DataTrigger Binding="{Binding CanStop}" Value="True">
                                         <Setter Property="Visibility" Value="Visible"/>
                                     </DataTrigger>
                                 </Style.Triggers>

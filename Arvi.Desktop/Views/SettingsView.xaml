@@ -57,6 +57,7 @@
                             <Button Style="{StaticResource ChatButtonStyle}" Content="Clear Archived Logs" Command="{Binding Diagnostics.ClearArchivedLogsCommand}" Margin="0,0,6,6"/>
                             <Button Style="{StaticResource ChatButtonStyle}" Content="Refresh Diagnostics" Command="{Binding Diagnostics.RefreshDiagnosticsCommand}" Margin="0,0,6,6"/>
                         </WrapPanel>
+                        <TextBlock Text="{Binding Diagnostics.RuntimeSummary}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap"/>
                         <TextBlock Text="{Binding Diagnostics.StatusMessage}" Style="{StaticResource SecondaryTextStyle}"/>
                     </StackPanel>
                 </Border>
@@ -138,16 +139,16 @@
             <Border Style="{StaticResource SettingsCardStyle}">
                 <StackPanel>
                     <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Runtime status">
-                        <TextBlock Text="Not configured" Style="{StaticResource SecondaryTextStyle}"/>
+                        <TextBlock Text="{Binding Diagnostics.RuntimeSummary, TargetNullValue='Refresh Diagnostics for current status.'}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap"/>
                     </HeaderedContentControl>
                     <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Model">
-                        <TextBlock Text="No model loaded" Style="{StaticResource SecondaryTextStyle}"/>
+                        <TextBlock Text="Choose an installed model in Chat." Style="{StaticResource SecondaryTextStyle}"/>
                     </HeaderedContentControl>
                     <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Current mode">
-                        <TextBlock Text="Simulation mode" Style="{StaticResource SecondaryTextStyle}"/>
+                        <TextBlock Text="Local Ollama" Style="{StaticResource SecondaryTextStyle}"/>
                     </HeaderedContentControl>
                     <TextBlock Margin="0,9,0,0" Style="{StaticResource SecondaryTextStyle}"
-                               Text="Local AI runtime configuration will be available in a future development stage."/>
+                               Text="Use Chat to refresh the connection, load a model, or unload it."/>
                 </StackPanel>
             </Border>
         </DataTemplate>
@@ -165,7 +166,7 @@
                         <TextBlock Text="Local SQLite conversation history" Style="{StaticResource SecondaryTextStyle}"/>
                     </HeaderedContentControl>
                     <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="AI response mode">
-                        <TextBlock Text="Simulation" Style="{StaticResource SecondaryTextStyle}"/>
+                        <TextBlock Text="Local Ollama" Style="{StaticResource SecondaryTextStyle}"/>
                     </HeaderedContentControl>
                 </StackPanel>
             </Border>

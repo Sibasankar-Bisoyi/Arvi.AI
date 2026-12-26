@@ -1,3 +1,5 @@
+using Arvi.AI.Health;
+using Arvi.Application.Exceptions;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -9,10 +11,11 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Arvi.Desktop.ViewModels;
 
-public sealed partial class DiagnosticsViewModel(IDiagnosticsService diagnostics, IChatClipboard clipboard) : BaseViewModel
+public sealed partial class DiagnosticsViewModel(IDiagnosticsService diagnostics, IChatClipboard clipboard, LLMHealthService? runtime = null) : BaseViewModel
 {
     [ObservableProperty] private DiagnosticSnapshot? _snapshot;
     [ObservableProperty] private string? _statusMessage;
+    [ObservableProperty] private string? _runtimeSummary;
     public string LogDirectory => diagnostics.LogDirectory;
 
     public bool RequiresRestart(Arvi.Application.Models.Settings.LoggingSettings committed) =>
@@ -24,8 +27,17 @@ public sealed partial class DiagnosticsViewModel(IDiagnosticsService diagnostics
         try
         {
             Snapshot = await diagnostics.RefreshAsync();
+            if (runtime is not null)
+            {
+                await runtime.RefreshAsync();
+                var state = runtime.Snapshot;
+                RuntimeSummary = state.Health.Available
+                    ? $"Ollama {state.Health.Version} | {state.Models.Count} local models | {state.Models.Count(model => model.Loaded == true)} loaded"
+                    : state.Health.Error is { } error ? new LLMException(error).Message : "Checking local Ollama.";
+            }
             StatusMessage = null;
         }
+        catch (OperationCanceledException) { }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             StatusMessage = "Diagnostics could not be refreshed.";
@@ -37,7 +49,7 @@ public sealed partial class DiagnosticsViewModel(IDiagnosticsService diagnostics
     {
         await RefreshDiagnosticsAsync();
         if (Snapshot is { } snapshot && StatusMessage is null)
-            StatusMessage = clipboard.TryCopy(snapshot.Summary) ? "Diagnostic summary copied." : "The clipboard is unavailable.";
+            StatusMessage = clipboard.TryCopy(RuntimeSummary is null ? snapshot.Summary : $"{snapshot.Summary}{Environment.NewLine}{RuntimeSummary}") ? "Diagnostic summary copied." : "The clipboard is unavailable.";
     }
 
     [RelayCommand]
@@ -47,6 +59,14 @@ public sealed partial class DiagnosticsViewModel(IDiagnosticsService diagnostics
         {
             await Task.Run(diagnostics.EnsureLogDirectory);
             using var process = Process.Start(new ProcessStartInfo(LogDirectory) { UseShellExecute = true });
+            if (runtime is not null)
+            {
+                await runtime.RefreshAsync();
+                var state = runtime.Snapshot;
+                RuntimeSummary = state.Health.Available
+                    ? $"Ollama {state.Health.Version} | {state.Models.Count} local models | {state.Models.Count(model => model.Loaded == true)} loaded"
+                    : state.Health.Error is { } error ? new LLMException(error).Message : "Checking local Ollama.";
+            }
             StatusMessage = null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)

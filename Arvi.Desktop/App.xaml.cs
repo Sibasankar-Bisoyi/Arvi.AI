@@ -4,7 +4,10 @@ using Serilog;
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Arvi.AI.Services;
+using Arvi.AI;
+using Arvi.AI.Health;
+using Arvi.AI.Ollama;
+using Microsoft.Extensions.Configuration;
 using Arvi.Application.Interfaces;
 using Arvi.Application.Services;
 using Arvi.Application.Validation;
@@ -52,7 +55,7 @@ public partial class App : System.Windows.Application
             .ConfigureServices((context, services) =>
             {
                 services.AddSingleton<IConversationStore, InMemoryConversationStore>();
-                services.AddSingleton<IChatResponseService, MockChatResponseService>();
+                services.AddLocalInference(context.Configuration.GetSection("Ollama").Get<OllamaOptions>() ?? new());
                 services.AddSingleton<DialogService>();
                 services.AddSingleton<IChatDialogs>(provider => provider.GetRequiredService<DialogService>());
                 services.AddSingleton<ISettingsDialogs>(provider => provider.GetRequiredService<DialogService>());
@@ -287,6 +290,7 @@ public partial class App : System.Windows.Application
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 try
                 {
+                    await ObserveShutdownAsync(host.Services.GetRequiredService<LLMHealthService>().StopAsync(), timeout.Token, 0);
                     await ObserveShutdownAsync(host.Services.GetRequiredService<DataStorageViewModel>().StopAsync(), timeout.Token, 0);
                     if (_automaticBackups is { } automatic)
                         await ObserveShutdownAsync(automatic, timeout.Token, 0);

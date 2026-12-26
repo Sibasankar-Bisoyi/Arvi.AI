@@ -148,6 +148,29 @@
             </ScrollViewer>
 
             <StackPanel Grid.Row="2" Margin="20,0,20,12" MaxWidth="940">
+                <DockPanel Margin="0,0,0,6" LastChildFill="True">
+                    <Button DockPanel.Dock="Right" Content="Refresh" Command="{Binding RefreshRuntimeCommand}"
+                            Style="{StaticResource ChatButtonStyle}" AutomationProperties.Name="Refresh local runtime"/>
+                    <Button DockPanel.Dock="Right" Content="Unload" Command="{Binding UnloadModelCommand}"
+                            Style="{StaticResource ChatButtonStyle}" Margin="4,0"/>
+                    <Button DockPanel.Dock="Right" Content="Load" Command="{Binding LoadModelCommand}"
+                            Style="{StaticResource ChatButtonStyle}" Margin="4,0"/>
+                    <ComboBox ItemsSource="{Binding AvailableModels}" SelectedItem="{Binding SelectedModel}"
+                              IsEnabled="{Binding CanChangeModel}" AutomationProperties.Name="Local model"/>
+                </DockPanel>
+                <ScrollViewer MaxHeight="144" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer.Style>
+                        <Style TargetType="ScrollViewer">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding StreamingPreview}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ScrollViewer.Style>
+                    <TextBlock Text="{Binding StreamingPreview}" TextWrapping="Wrap"
+                               Style="{StaticResource SecondaryTextStyle}" Margin="8,4"/>
+                </ScrollViewer>
                 <TextBlock Text="Generating response..." Style="{StaticResource SecondaryTextStyle}"
                            AutomationProperties.LiveSetting="Polite" Margin="0,0,0,6"
                            Visibility="{Binding IsGenerating, Converter={StaticResource VisibleWhenTrue}}"/>

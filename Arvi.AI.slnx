@@ -8,6 +8,7 @@
     <Project Path="Arvi.Windows/Arvi.Windows.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Arvi.AI.Tests/Arvi.AI.Tests.csproj" />
     <Project Path="tests/Arvi.Chat.Tests/Arvi.Chat.Tests.csproj" />
   </Folder>
 </Solution>

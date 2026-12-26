@@ -1,3 +1,6 @@
+using Arvi.AI.Health;
+using Arvi.Application.Abstractions.AI;
+using Arvi.Application.Exceptions;
 using Arvi.Application.Services;
 using System.Diagnostics;
 using System.Collections.ObjectModel;
@@ -45,7 +48,8 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
     public ChatViewModel(IConversationStore store, IChatResponseService responses, IChatDialogs dialogs,
                          IChatClipboard clipboard, ILogger<ChatViewModel> logger, ISettingsService settings,
                          IConversationRepository? history = null, IMessageRepository? messages = null,
-                         IUserSettingsRepository? preferencesStore = null, ChatPersistenceService? persistence = null, int pageSize = 50)
+                         IUserSettingsRepository? preferencesStore = null, ChatPersistenceService? persistence = null, int pageSize = 50,
+                         LLMHealthService? runtime = null, ILLMClient? llm = null)
     {
         _store = store;
         _pageSize = Math.Clamp(pageSize, 1, 200);
@@ -59,6 +63,15 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         _logger = logger;
         _settings = settings;
         _dispatcher = Dispatcher.FromThread(Thread.CurrentThread);
+        _runtime = runtime;
+        _llm = llm;
+        _selectedModel = runtime?.DefaultModel;
+        if (runtime is not null)
+        {
+            runtime.Changed += RuntimeChanged;
+            RuntimeChanged(runtime.Snapshot);
+            runtime.Start();
+        }
         _preferences = settings.Current.Settings.Chat;
         settings.SettingsChanged += SettingsChanged;
         _logger.LogInformation(144, "Chat service initialized");
@@ -71,16 +84,15 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Messages), nameof(ConversationTitle), nameof(HasMessages),
-                              nameof(MessageInput), nameof(ErrorMessage))]
+                              nameof(MessageInput), nameof(ErrorMessage), nameof(StreamingPreview))]
     private ConversationItem? _selectedConversation;
 
     public IReadOnlyList<ChatMessage> Messages => SelectedConversation?.Messages ?? (IReadOnlyList<ChatMessage>)[];
     public string ConversationTitle => SelectedConversation?.Title ?? Conversation.DefaultTitle;
     public bool HasMessages => Messages.Count > 0;
     public bool IsGenerating => SelectedConversation?.Generation is not null;
-    public bool CanSend => !_disposed && !_creating && !IsGenerating && !string.IsNullOrWhiteSpace(MessageInput);
+    public bool CanSend => !_disposed && !_creating && !IsGenerating && !_localBusy && !_modelBusy && SelectedModelAvailable && !string.IsNullOrWhiteSpace(MessageInput);
     public string? ErrorMessage => SelectedConversation is { } row ? row.Error : _unassignedError;
-    public string RuntimeStatus => "AI runtime not configured • Simulation mode";
     public bool EnterToSend => _preferences.EnterToSend;
     public bool ShowTimestamps => _preferences.ShowTimestamps;
     public bool AutoScroll => _preferences.AutoScroll;
@@ -293,6 +305,35 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
             return;
 
         var content = MessageInput;
+        var streaming = _responses as IStreamingChatResponseService;
+        var model = _selectedModel;
+        if (streaming is not null && content.Length > ChatResponseService.MaxPromptChars)
+        {
+            SetError(SelectedConversation, "Enter a prompt of up to 4,000 characters.");
+            return;
+        }
+
+        if (streaming is not null)
+        {
+            _localBusy = true;
+            _modelOperationStatus = null;
+            UpdateRuntimeState();
+        }
+        try { await SendToConversationAsync(content, streaming, model); }
+        finally
+        {
+            if (streaming is not null)
+            {
+                _activeConversation = null;
+                _localBusy = false;
+                UpdateRuntimeState();
+                UpdateGenerationState();
+            }
+        }
+    }
+
+    private async Task SendToConversationAsync(string content, IStreamingChatResponseService? streaming, string? model)
+    {
         var creatingForSend = SelectedConversation is null;
         ConversationItem row;
         try
@@ -300,15 +341,21 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
             row = SelectedConversation ?? await CreateAndSelectConversationAsync(creatingForSend);
         }
         catch (Exception error) { ReportStorageFailure(error); return; }
-        using var generation = new CancellationTokenSource();
+        if (_disposed) return;
+        using var generation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var operation = Guid.NewGuid();
         var started = Stopwatch.GetTimestamp();
         row.Generation = generation;
+        if (streaming is not null) _activeConversation = row;
         SetError(row, null);
         UpdateGenerationState();
 
+        var persisting = false;
         try
         {
+            if (streaming is not null)
+                await streaming.ValidateAsync(model!, generation.Token);
+            persisting = true;
             var context = await AppendMessageAsync(row, MessageRole.User, content, generation.Token);
             if (context is null)
                 return;
@@ -321,7 +368,11 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
             }
             ApplySnapshot(row, context);
             _logger.LogDebug(140, "Response started {Operation}", operation);
-            var response = await _responses.GenerateResponseAsync(context, generation.Token);
+            persisting = false;
+            var response = streaming is null
+                ? await _responses.GenerateResponseAsync(context, generation.Token)
+                : await ReadReplyAsync(row, context, streaming, model!, generation.Token);
+            persisting = true;
 
             if (ReferenceEquals(row.Generation, generation) && !generation.IsCancellationRequested &&
                 await AppendMessageAsync(row, MessageRole.Assistant, response, generation.Token) is { } completed)
@@ -333,14 +384,24 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         }
         catch (OperationCanceledException) when (generation.IsCancellationRequested)
         {
-            _logger.LogDebug(142, "Response cancelled {Operation}", operation);
+            _logger.LogDebug(142, "Response cancelled {Operation} {StateCode}", operation, _disposed ? 1 : 0);
         }
         catch (Exception exception)
         {
             if (ReferenceEquals(row.Generation, generation))
             {
-                _logger.LogWarning(143, exception, "Chat response failed {Operation}", operation);
-                SetError(row, "Arvi couldn’t generate a response. You can send another message.");
+                if (persisting)
+                {
+                    ReportStorageFailure(exception);
+                    SetError(row, "Chat history could not be saved. Check Diagnostics.");
+                }
+                else
+                {
+                    _logger.LogWarning(143, "Chat response failed {Operation} {StateCode}", operation,
+                        (int)((exception as LLMException)?.Code ?? Arvi.Application.Contracts.AI.LLMErrorCode.UnknownError));
+                    SetError(row, exception is LLMException llmError ? llmError.Message :
+                        "Arvi could not generate a response. You can send another message.");
+                }
             }
         }
         finally
@@ -348,15 +409,22 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
             if (ReferenceEquals(row.Generation, generation))
             {
                 row.Generation = null;
+                row.StreamingPreview = null;
                 if (ReferenceEquals(row, SelectedConversation))
                     UpdateGenerationState();
             }
         }
     }
 
-    [RelayCommand(CanExecute = nameof(IsGenerating))]
+    [RelayCommand(CanExecute = nameof(CanStop))]
     private void StopResponse()
     {
+        if (_activeConversation?.Generation is { } active)
+        {
+            active.Cancel();
+            UpdateGenerationState();
+            return;
+        }
         if (SelectedConversation is { } row)
         {
             CancelResponse(row);
@@ -458,6 +526,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
     {
         var generation = row.Generation;
         row.Generation = null;
+        row.StreamingPreview = null;
         generation?.Cancel();
         return generation;
     }
@@ -476,6 +545,8 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
     private void UpdateGenerationState()
     {
         OnPropertyChanged(nameof(IsGenerating));
+        OnPropertyChanged(nameof(CanStop));
+        OnPropertyChanged(nameof(StreamingPreview));
         StopResponseCommand.NotifyCanExecuteChanged();
         UpdateSendAvailability();
     }
@@ -493,8 +564,11 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
 
         _disposed = true;
         _settings.SettingsChanged -= SettingsChanged;
+        if (_runtime is not null) _runtime.Changed -= RuntimeChanged;
+        _lifetime.Cancel();
         foreach (var row in _conversations)
-            CancelResponse(row)?.Dispose();
+            CancelResponse(row);
+        _lifetime.Dispose();
 
         UpdateGenerationState();
     }

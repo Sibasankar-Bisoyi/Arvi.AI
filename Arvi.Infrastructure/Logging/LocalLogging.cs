@@ -58,8 +58,9 @@ public sealed class LocalLogging : ILogEventSink, IDisposable
         [128] = "Exception subscriptions released", [130] = "Unexpected dispatcher failure",
         [131] = "Unhandled process failure", [132] = "Unobserved task failure", [133] = "Settings operation failed",
         [134] = "Configuration persisted", [135] = "Logging settings committed", [136] = "Configuration recovery completed",
-        [140] = "Simulated response started", [141] = "Simulated response completed",
-        [142] = "Simulated response cancelled", [143] = "Simulated response failed", [144] = "Chat service initialized",
+        [140] = "Chat response started", [141] = "Chat response completed",
+        [142] = "Chat response cancelled", [143] = "Chat response failed", [144] = "Chat service initialized",
+        [145] = "Local inference metrics",
         [150] = "Effective theme applied", [151] = "Theme service degraded", [152] = "Tray unavailable",
         [153] = "Window hidden to tray", [154] = "Lifecycle operation failed", [155] = "Window restored",
         [156] = "Startup registration preference committed", [157] = "Configuration unavailable",
@@ -200,6 +201,14 @@ public sealed class LocalLogging : ILogEventSink, IDisposable
             {
                 if (entry.Properties.TryGetValue(name, out var value) && value is ScalarValue { Value: int or long } scalar)
                     Add(name, scalar.Value!);
+            }
+            if (number == 145)
+            {
+                foreach (var name in new[] { "PromptTokens", "GeneratedTokens", "LoadMs", "PromptMs", "GenerationMs" })
+                {
+                    if (entry.Properties.TryGetValue(name, out var value) && value is ScalarValue { Value: int or long } scalar)
+                        Add(name, scalar.Value!);
+                }
             }
             if (entry.Properties.TryGetValue("Operation", out var operation) && operation is ScalarValue { Value: Guid operationId })
                 Add("Operation", operationId);

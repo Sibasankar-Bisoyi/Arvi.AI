@@ -31,18 +31,21 @@ public sealed class LoggingTests
             .ForContext("Operation", Guid.NewGuid())
             .Write(LogEventLevel.Verbose, exception, "private assistant response {Secret}", secret);
         log.Logger.Warning("unregistered {Text}", "no message payload");
+        log.Logger.ForContext("EventId", 145).ForContext("GeneratedTokens", 27)
+            .ForContext("Thinking", "private reasoning").Information("discard this message");
         log.Dispose();
 
         var contents = File.ReadAllText(Directory.GetFiles(log.DirectoryPath, "*.log").Single());
         StringAssert.Contains(contents, "Application startup initiated");
-        StringAssert.Contains(contents, "Simulated response failed");
+        StringAssert.Contains(contents, "Chat response failed");
         StringAssert.Contains(contents, "Component diagnostic event");
         StringAssert.Contains(contents, "IOException");
         StringAssert.Contains(contents, "ArgumentException");
+        StringAssert.Contains(contents, "\"GeneratedTokens\":27");
         StringAssert.Contains(contents, "\"DurationMs\":42");
         StringAssert.Contains(contents, "\"Session\":");
         foreach (var privateText in new[] { "arbitrary startup text", "FORGED", "Alice", "token-bearer", "private nested", "private password",
-                                          "my private conversation", "private assistant response", "no message payload", "Microsoft.Sensitive" })
+                                          "my private conversation", "private assistant response", "private reasoning", "no message payload", "Microsoft.Sensitive" })
             Assert.IsFalse(contents.Contains(privateText, StringComparison.Ordinal), privateText);
     }
 
@@ -66,7 +69,7 @@ public sealed class LoggingTests
         log.Dispose();
         var contents = File.ReadAllText(Directory.GetFiles(log.DirectoryPath, "*.log").Single());
         Assert.IsFalse(contents.Contains("response started", StringComparison.Ordinal));
-        StringAssert.Contains(contents, "Simulated response completed");
+        StringAssert.Contains(contents, "Chat response completed");
         Assert.IsFalse(contents.Contains("startup failed", StringComparison.Ordinal));
     }
 

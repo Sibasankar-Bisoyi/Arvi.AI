@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using Arvi.Application.Contracts.AI;
 using Arvi.Application.Interfaces;
 using Arvi.Application.Models.Settings;
 using Arvi.Chat.Tests.Settings;
@@ -220,6 +222,71 @@ public sealed class ChatViewModelTests
         Assert.IsNull(view.ErrorMessage);
     }
 
+    [TestMethod]
+    public async Task LocalStreamKeepsSingleActiveRequestAndPersistsOnlyItsOrigin()
+    {
+        var stream = new ControlledStream();
+        using var chat = new ChatFixture(stream);
+        var view = chat.ViewModel;
+        view.MessageInput = "Original";
+        var send = view.SendMessageCommand.ExecuteAsync(null);
+        var origin = view.SelectedConversation!;
+        Assert.AreEqual("Partial", view.StreamingPreview);
+        Assert.AreEqual(1, chat.Store.GetConversation(origin.Id)!.Messages.Length);
+
+        await view.NewChatCommand.ExecuteAsync(null);
+        view.MessageInput = "Other draft";
+        Assert.IsNull(view.StreamingPreview);
+        Assert.IsFalse(view.CanSend);
+        await view.SendMessageCommand.ExecuteAsync(null);
+        Assert.AreEqual(1, stream.Requests);
+        Assert.IsEmpty(view.Messages);
+
+        stream.Complete();
+        await send;
+        Assert.IsEmpty(view.Messages);
+        Assert.AreEqual("Partial answer", chat.Store.GetConversation(origin.Id)!.Messages[1].Content);
+        Assert.IsTrue(view.CanSend);
+    }
+
+    [TestMethod]
+    public async Task CancellingLocalStreamDropsPartialTextAndAllowsAnotherSend()
+    {
+        var stream = new ControlledStream();
+        using var chat = new ChatFixture(stream);
+        var view = chat.ViewModel;
+        view.MessageInput = "Original";
+        var send = view.SendMessageCommand.ExecuteAsync(null);
+        view.StopResponseCommand.Execute(null);
+        await send;
+        Assert.IsNull(view.StreamingPreview);
+        Assert.AreEqual(1, view.Messages.Count);
+        view.MessageInput = "Retry";
+        var retry = view.SendMessageCommand.ExecuteAsync(null);
+        stream.Complete();
+        await retry;
+        Assert.AreEqual(3, view.Messages.Count);
+        Assert.AreEqual("Partial answer", view.Messages[2].Content);
+    }
+
+    private sealed class ControlledStream : IStreamingChatResponseService
+    {
+        private readonly TaskCompletionSource _finish = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Requests { get; private set; }
+        public Task ValidateAsync(string model, CancellationToken token) => Task.CompletedTask;
+        public Task<string> GenerateResponseAsync(Conversation conversation, CancellationToken cancellationToken) =>
+            throw new AssertFailedException("Streaming must use the stream service.");
+        public async IAsyncEnumerable<LLMStreamChunk> StreamAsync(Conversation conversation, string model,
+            [EnumeratorCancellation] CancellationToken token)
+        {
+            Requests++;
+            yield return new("Partial", "Hidden reasoning", false, null, null);
+            await _finish.Task.WaitAsync(token);
+            yield return new(" answer", null, true, null, "stop");
+        }
+        public void Complete() => _finish.TrySetResult();
+    }
+
     private sealed class ChatFixture : IDisposable
     {
         public InMemoryConversationStore Store { get; } = new();
@@ -229,8 +296,8 @@ public sealed class ChatViewModelTests
         public TestSettingsService Settings { get; } = new();
         public ChatViewModel ViewModel { get; }
 
-        public ChatFixture() =>
-            ViewModel = new ChatViewModel(Store, Responses, Dialogs, Clipboard,
+        public ChatFixture(IChatResponseService? responses = null) =>
+            ViewModel = new ChatViewModel(Store, responses ?? Responses, Dialogs, Clipboard,
                                           NullLogger<ChatViewModel>.Instance, Settings);
 
         public void Dispose() => ViewModel.Dispose();
