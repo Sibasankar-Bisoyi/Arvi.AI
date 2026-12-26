@@ -73,9 +73,28 @@
                     </StackPanel>
                 </DockPanel>
 
-                <TextBox Text="{Binding Content, Mode=OneWay}" Style="{StaticResource ChatTextBoxStyle}"
-                         IsReadOnly="True" VerticalScrollBarVisibility="Disabled"
-                         AutomationProperties.Name="Message text"/>
+                <local:AssistantMarkdown Source="{Binding Content}">
+                    <local:AssistantMarkdown.Style>
+                        <Style TargetType="local:AssistantMarkdown">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Role}" Value="{x:Static roles:MessageRole.User}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </local:AssistantMarkdown.Style>
+                </local:AssistantMarkdown>
+                <TextBox Text="{Binding Content, Mode=OneWay}" IsReadOnly="True" AutomationProperties.Name="Message text">
+                    <TextBox.Style>
+                        <Style TargetType="TextBox" BasedOn="{StaticResource ChatTextBoxStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Role}" Value="{x:Static roles:MessageRole.Assistant}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBox.Style>
+                </TextBox>
             </StackPanel>
         </Border>
     </Grid>
