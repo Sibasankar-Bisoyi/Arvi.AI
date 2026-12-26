@@ -162,16 +162,16 @@ public sealed partial class ChatViewModel
 
     private readonly CancellationTokenSource _lifetime = new();
 
-    private bool CanRegenerate(ChatMessage? message) =>
+    private bool CanRegenerate(object? item) =>
         _persistence is not null && CanNavigateConversations && !_modelBusy && _preferencesReady &&
-        SelectedModelAvailable && message is { Role: MessageRole.Assistant, Status: not MessageStatus.Pending } &&
+        SelectedModelAvailable && item is ChatMessage { Role: MessageRole.Assistant, Status: not MessageStatus.Pending } message &&
         SelectedConversation is { IsDraft: false, Loaded: true } row && row.Id == message.ConversationId &&
-        row.Messages.LastOrDefault(item => item.Role == MessageRole.Assistant) == message;
+        row.Messages.LastOrDefault(entry => entry.Role == MessageRole.Assistant) == message;
 
     [RelayCommand(CanExecute = nameof(CanRegenerate))]
-    private async Task RegenerateAsync(ChatMessage? message)
+    private async Task RegenerateAsync(object? item)
     {
-        if (!CanRegenerate(message) || SelectedConversation is not { } row) return;
+        if (item is not ChatMessage message || !CanRegenerate(message) || SelectedConversation is not { } row) return;
         using var generation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _localBusy = true;
         _activeConversation = row;

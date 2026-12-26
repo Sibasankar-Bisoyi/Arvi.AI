@@ -592,10 +592,14 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         finally { _editingHistory = false; UpdateSendAvailability(); }
     }
 
-    [RelayCommand]
-    private void CopyMessage(ChatMessage? message)
+    // A recycled WPF message container can briefly bind the streaming placeholder.
+    private static bool CanCopyMessage(object? item) => item is ChatMessage;
+
+    [RelayCommand(CanExecute = nameof(CanCopyMessage))]
+    private void CopyMessage(object? item)
     {
-        CopyText(message?.Content);
+        if (item is ChatMessage message)
+            CopyText(message.Content);
     }
 
     [ObservableProperty] private string? _copyFeedback;

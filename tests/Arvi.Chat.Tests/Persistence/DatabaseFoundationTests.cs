@@ -630,6 +630,9 @@ public sealed class DatabaseFoundationTests
             await Task.Delay(10, selectionTimeout.Token);
         Assert.IsTrue(view.RegenerateCommand.CanExecute(original));
         Assert.IsFalse(view.RegenerateCommand.CanExecute(earlierReply));
+        var placeholder = view.SelectedConversation!.PendingReply;
+        Assert.IsFalse(view.CopyMessageCommand.CanExecute(placeholder));
+        Assert.IsFalse(view.RegenerateCommand.CanExecute(placeholder));
         var streamed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         view.PropertyChanged += (_, args) =>
         {
