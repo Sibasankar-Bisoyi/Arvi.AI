@@ -6,9 +6,12 @@ namespace Arvi.Application.Services.Prompts;
 
 public static class BuiltInPrompts
 {
+    private const string SeededDefault = "You are Arvi, a helpful local assistant. Give clear, accurate answers. Acknowledge uncertainty. Do not claim access to tools, files, internet services, or system resources you cannot access.";
+    private const string DefaultInstructions = "You are Arvi.AI, a helpful, privacy-focused personal AI assistant. Give clear, accurate answers. Acknowledge uncertainty and be honest about your access to tools, files, and the internet.";
+
     public static IReadOnlyList<PromptTemplate> All { get; } = Array.AsReadOnly(new[]
     {
-        Create("1", "Default Assistant", "You are Arvi, a helpful local assistant. Give clear, accurate answers. Acknowledge uncertainty. Do not claim access to tools, files, internet services, or system resources you cannot access."),
+        Create("1", "Default Assistant", SeededDefault),
         Create("2", "Coding Assistant", "You are Arvi. Give concise programming help with correct, readable examples. State assumptions and limitations."),
         Create("3", "Summarization", "You are Arvi. Summarize the supplied text faithfully. Preserve key facts and distinguish uncertainty from fact."),
         Create("4", "Reasoning Assistant", "You are Arvi. Solve the question carefully. Give the answer and a concise explanation of the key steps."),
@@ -16,6 +19,12 @@ public static class BuiltInPrompts
     });
 
     public static PromptTemplate Default => All[0];
+
+    // Keep the persisted seed stable and preserve any edits to the built-in template.
+    public static PromptTemplate ResolveInstructions(PromptTemplate prompt) =>
+        prompt.Id == Default.Id && prompt.Content == SeededDefault
+            ? prompt with { Content = DefaultInstructions }
+            : prompt;
     private static PromptTemplate Create(string suffix, string name, string text) =>
         new(Guid.Parse("518355e3-9079-4e5b-9600-00000000000" + suffix), name, text, true);
 }

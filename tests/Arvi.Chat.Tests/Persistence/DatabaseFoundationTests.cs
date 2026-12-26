@@ -526,6 +526,35 @@ public sealed class DatabaseFoundationTests
     }
 
     [TestMethod]
+    public async Task SendBuildsContextFromSelectedConversationAndIncludesAcceptedMessageOnce()
+    {
+        using var profile = new DatabaseProfile();
+        using var services = profile.BuildServices();
+        Assert.AreEqual(DatabaseStatus.Ready, (await services.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+        var conversations = services.GetRequiredService<IConversationRepository>();
+        var messages = services.GetRequiredService<IMessageRepository>();
+        var selected = await conversations.CreateAsync();
+        var other = await conversations.CreateAsync();
+        var user = (await messages.AddAsync(new(Guid.NewGuid(), selected.Id, MessageRole.User, "Repeat", DateTimeOffset.UtcNow)))!;
+        var reply = (await messages.AddAsync(new(Guid.NewGuid(), selected.Id, MessageRole.Assistant, "Earlier reply", DateTimeOffset.UtcNow)))!;
+        await messages.AddAsync(new(Guid.NewGuid(), other.Id, MessageRole.User, "Private elsewhere", DateTimeOffset.UtcNow));
+
+        var runtime = new LifecycleStream("success");
+        runtime.Release.TrySetResult();
+        var turn = services.GetRequiredService<Arvi.Application.Services.ChatPersistenceService>();
+        var request = Guid.NewGuid();
+        var result = await turn.RunTurnAsync(request, selected.Id, "Repeat", 48, runtime, "test",
+            _ => { }, _ => { }, null, default);
+
+        Assert.IsNotNull(result.SavedReply);
+        CollectionAssert.AreEqual(new[] { user.Id, reply.Id, request }, runtime.Context!.Messages.Select(m => m.Id).ToArray());
+        CollectionAssert.AreEqual(new[] { MessageRole.User, MessageRole.Assistant, MessageRole.User },
+            runtime.Context.Messages.Select(m => m.Role).ToArray());
+        Assert.AreEqual(1, await messages.CountAsync(other.Id));
+        Assert.AreEqual(4, await messages.CountAsync(selected.Id));
+    }
+
+    [TestMethod]
     public async Task PersistentChatCreatesOnFirstSendAndLocksNavigationThroughStop()
     {
         using var profile = new DatabaseProfile();
@@ -619,6 +648,8 @@ public sealed class DatabaseFoundationTests
         var question = (await messages.AddAsync(new(Guid.NewGuid(), conversation.Id, MessageRole.User, "Follow-up", DateTimeOffset.UtcNow)))!;
         var original = (await messages.AddAsync(new ChatMessage(Guid.NewGuid(), conversation.Id, MessageRole.Assistant,
             "Original partial", DateTimeOffset.UtcNow) { Status = MessageStatus.Cancelled }))!;
+        var subsequent = (await messages.AddAsync(new(Guid.NewGuid(), conversation.Id, MessageRole.User,
+            "Later question", DateTimeOffset.UtcNow)))!;
         var runtime = new LifecycleStream(outcome);
         var reads = new SelectiveReadFailure(messages) { FailReplacement = outcome == "write failure" };
         using var view = new ChatViewModel(new InMemoryConversationStore(), runtime, new HistoryDialogs(), new ClipboardService(),
@@ -655,7 +686,7 @@ public sealed class DatabaseFoundationTests
         var expected = outcome == "success"
             ? original with { Content = "part remainder", Status = MessageStatus.Completed }
             : original;
-        Assert.AreEqual(expected, view.Messages[^1]);
+        Assert.AreEqual(expected, view.Messages[^2]);
         Assert.IsFalse(view.IsGenerating);
         Assert.IsNull(view.StreamingPreview);
         Assert.IsTrue(view.NewChatCommand.CanExecute(null));
@@ -663,7 +694,7 @@ public sealed class DatabaseFoundationTests
         using var restarted = profile.BuildServices();
         Assert.AreEqual(DatabaseStatus.Ready, (await restarted.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
         var restored = await restarted.GetRequiredService<IMessageRepository>().ListAsync(conversation.Id, null, 48);
-        CollectionAssert.AreEqual(new[] { earlierUser, earlierReply, question, expected }, restored.ToArray());
+        CollectionAssert.AreEqual(new[] { earlierUser, earlierReply, question, expected, subsequent }, restored.ToArray());
     }
 
     private sealed class HistoryDialogs : IChatDialogs

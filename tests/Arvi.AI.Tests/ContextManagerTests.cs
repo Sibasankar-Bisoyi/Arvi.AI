@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Arvi.Application.Contracts.AI;
 using Arvi.Application.Exceptions;
 using Arvi.Application.Services.Context;
+using Arvi.Application.Services.Prompts;
 using Arvi.Domain.Entities;
 using Arvi.Domain.Enums;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -30,6 +31,30 @@ public sealed class ContextManagerTests
             result.Messages.Select(message => message.Content).ToArray());
         Assert.AreEqual(7, history.Messages.Length);
         Assert.AreEqual(1, result.Budget.IncludedTurns);
+    }
+
+    [TestMethod]
+    public void RequestUsesOneSystemRoleAndKeepsRepeatedTextFromDistinctTurns()
+    {
+        var current = Msg(MessageRole.User, "same question");
+        var history = History(Msg(MessageRole.System, "persisted instructions"), Msg(MessageRole.User, current.Content),
+            Msg(MessageRole.Assistant, "earlier answer"), current);
+        var prompt = BuiltInPrompts.ResolveInstructions(BuiltInPrompts.Default);
+        StringAssert.Contains(prompt.Content, "privacy-focused");
+        var request = _manager.Build(history, prompt.Content, new());
+        CollectionAssert.AreEqual(new[] { new LLMMessage(LLMRole.System, prompt.Content), new(LLMRole.User, current.Content),
+            new(LLMRole.Assistant, "earlier answer"), new(LLMRole.User, current.Content) }, request.Messages.ToArray());
+        var edited = BuiltInPrompts.Default with { Content = "Custom instructions" };
+        Assert.AreEqual(edited, BuiltInPrompts.ResolveInstructions(edited));
+    }
+
+    [TestMethod]
+    public void MixedConversationSnapshotIsRejected()
+    {
+        var foreign = Msg(MessageRole.Assistant, "private reply") with { ConversationId = Guid.NewGuid() };
+        var error = Assert.ThrowsException<LLMException>(() =>
+            _manager.Build(History(Msg(MessageRole.User, "past"), foreign, Msg(MessageRole.User, "current")), "system", new()));
+        Assert.AreEqual(LLMErrorCode.InvalidRequest, error.Code);
     }
 
     [TestMethod]

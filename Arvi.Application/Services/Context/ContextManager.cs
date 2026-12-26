@@ -26,7 +26,8 @@ public sealed class ContextManager(ITokenEstimator estimator) : IContextManager
         var safety = Math.Max(128, context / 16);
         var limit = context - safety - options.MaxOutputTokens;
         var history = conversation.Messages;
-        if (history.Length == 0 || history[^1] is not { Role: MessageRole.User, Status: MessageStatus.Completed } current)
+        if (history.Length == 0 || history[^1] is not { Role: MessageRole.User, Status: MessageStatus.Completed } current ||
+            history.Any(message => message.ConversationId != conversation.Id))
             throw new LLMException(LLMErrorCode.InvalidRequest);
 
         var tokens = PerMessage * 2 + estimator.Estimate(systemPrompt) + estimator.Estimate(current.Content);

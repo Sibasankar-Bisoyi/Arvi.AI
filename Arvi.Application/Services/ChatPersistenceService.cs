@@ -47,7 +47,7 @@ public sealed class ChatPersistenceService(IConversationRepository conversations
                 if (await (createConversation ? messages.AddFirstAsync(user, token) : messages.AddAsync(user, token)) is not { } storedUser)
                     return new(null, null, null, true, false);
                 userSaved?.Invoke(storedUser);
-                context = await ReadResponseContextAsync(conversationId, pageSize, token);
+                context = await ReadResponseContextAsync(storedUser, pageSize, token);
             }
             else
             {
@@ -56,13 +56,9 @@ public sealed class ChatPersistenceService(IConversationRepository conversations
                     stored.Status == MessageStatus.Pending)
                     return new(null, null, new LLMException(LLMErrorCode.InvalidRequest), false, false);
 
-                var conversation = await conversations.GetAsync(conversationId, token);
-                var preceding = await messages.ListAsync(conversationId, stored.SequenceNumber, pageSize, token);
-                var user = preceding.ToList().FindLastIndex(message => message.Role == MessageRole.User &&
-                    message.Status == MessageStatus.Completed);
-                if (conversation is not { IsArchived: false } || user < 0)
+                context = await ReadResponseContextAsync(stored, pageSize, token);
+                if (context is null)
                     return new(null, null, new LLMException(LLMErrorCode.InvalidRequest), false, false);
-                context = conversation with { Messages = preceding.Take(user + 1).ToImmutableArray() };
             }
             if (context is null)
                 return new(null, null, null, false, false);
@@ -181,14 +177,23 @@ public sealed class ChatPersistenceService(IConversationRepository conversations
             Status = cancelled ? Arvi.Domain.Enums.MessageStatus.Cancelled : Arvi.Domain.Enums.MessageStatus.Failed
         }, token);
 
-    public async Task<Conversation?> ReadResponseContextAsync(Guid conversationId, int pageSize, CancellationToken token = default)
+    private async Task<Conversation?> ReadResponseContextAsync(ChatMessage anchor, int pageSize, CancellationToken token)
     {
-        var conversation = await conversations.GetAsync(conversationId, token).ConfigureAwait(false);
-        if (conversation is null)
+        var conversation = await conversations.GetAsync(anchor.ConversationId, token).ConfigureAwait(false);
+        if (conversation is not { IsArchived: false })
             return null;
 
-        var page = await messages.ListAsync(conversationId, null, pageSize, token).ConfigureAwait(false);
-        return conversation with { Messages = page.ToImmutableArray() };
+        if (anchor.Role == MessageRole.User)
+        {
+            var history = pageSize > 1
+                ? await messages.ListAsync(anchor.ConversationId, anchor.SequenceNumber, pageSize - 1, token).ConfigureAwait(false)
+                : [];
+            return conversation with { Messages = history.Append(anchor).ToImmutableArray() };
+        }
+
+        var preceding = await messages.ListAsync(anchor.ConversationId, anchor.SequenceNumber, pageSize, token).ConfigureAwait(false);
+        var user = preceding.ToList().FindLastIndex(message => message is { Role: MessageRole.User, Status: MessageStatus.Completed });
+        return user < 0 ? null : conversation with { Messages = preceding.Take(user + 1).ToImmutableArray() };
     }
 }
 

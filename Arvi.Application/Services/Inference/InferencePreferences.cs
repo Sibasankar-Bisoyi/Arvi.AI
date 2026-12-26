@@ -30,7 +30,7 @@ public sealed class InferencePreferences(IModelConfigurationRepository models, I
             ?? throw new LLMException(LLMErrorCode.InvalidPromptTemplate);
         InferenceSettingsValidation.Validate(configuration);
         InferenceSettingsValidation.Validate(prompt);
-        return (configuration, prompt);
+        return (configuration, BuiltInPrompts.ResolveInstructions(prompt));
     }
 
     public async Task<ModelConfiguration> SaveModelAsync(ModelConfiguration value, CancellationToken token = default)
