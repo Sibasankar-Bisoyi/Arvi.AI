@@ -48,3 +48,8 @@ settings.corrupt.*.json
 *.db.restore-*
 *.db.maintenance
 /Backups/
+
+# Local inference model files
+*.gguf
+*.safetensors
+.ollama/
