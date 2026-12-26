@@ -364,6 +364,12 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         var persisting = false;
         try
         {
+            if (_persistence is not null)
+            {
+                await RunPersistentTurnAsync(row, operation, content, model, generation.Token);
+                return;
+            }
+
             if (streaming is not null)
                 await streaming.ValidateAsync(model!, generation.Token);
             persisting = true;
@@ -430,33 +436,14 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         }
     }
 
-    private async Task SaveInterruptedReplyAsync(ConversationItem row, bool cancelled)
+    private Task SaveInterruptedReplyAsync(ConversationItem row, bool cancelled)
     {
-        if (string.IsNullOrWhiteSpace(row.StreamingPreview) || !_conversations.Contains(row)) return;
-        var content = row.StreamingPreview;
-        if (_persistence is not null)
-        {
-            try
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                var stored = await _persistence.PersistInterruptedAsync(row.Id, content, cancelled, timeout.Token);
-                if (stored is not null)
-                {
-                    if (!_disposed && _conversations.Contains(row)) row.Merge([stored]);
-                    return;
-                }
-            }
-            catch (Exception error)
-            {
-                ReportStorageFailure(error);
-            }
-            SetError(row, "The interrupted response is available in this session but could not be saved.");
-        }
-        if (!_disposed && _conversations.Contains(row))
-            row.UnsavedReplies.Add(new ChatMessage(Guid.NewGuid(), row.Id, MessageRole.Assistant, content, DateTimeOffset.UtcNow)
+        if (!_disposed && _conversations.Contains(row) && !string.IsNullOrWhiteSpace(row.StreamingPreview))
+            row.UnsavedReplies.Add(new ChatMessage(Guid.NewGuid(), row.Id, MessageRole.Assistant, row.StreamingPreview, DateTimeOffset.UtcNow)
             {
                 Status = cancelled ? MessageStatus.Cancelled : MessageStatus.Failed
             });
+        return Task.CompletedTask;
     }
 
     [RelayCommand(CanExecute = nameof(CanStop))]
@@ -542,11 +529,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
     private void ApplySnapshot(ConversationItem row, Conversation conversation)
     {
         row.Update(conversation with { Messages = _history is null ? conversation.Messages : [] });
-        var oldIndex = _conversations.IndexOf(row);
-        var newIndex = _conversations.Count(other => other.Id != row.Id &&
-            (other.UpdatedAt > row.UpdatedAt || (other.UpdatedAt == row.UpdatedAt && other.Id.CompareTo(row.Id) > 0)));
-        if (oldIndex >= 0 && oldIndex != newIndex)
-            _conversations.Move(oldIndex, newIndex);
+        MoveToHistoryPosition(row);
 
         if (ReferenceEquals(row, SelectedConversation))
         {
@@ -555,26 +538,19 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         }
     }
 
-    private async Task<Conversation?> AppendMessageAsync(ConversationItem row, MessageRole role, string content, CancellationToken token)
+    private void MoveToHistoryPosition(ConversationItem row)
     {
-        if (_persistence is null)
-            return _store.AddMessage(row.Id, role, content);
+        var oldIndex = _conversations.IndexOf(row);
+        var newIndex = _conversations.Count(other => other.Id != row.Id &&
+            (other.UpdatedAt > row.UpdatedAt || (other.UpdatedAt == row.UpdatedAt && other.Id.CompareTo(row.Id) > 0)));
+        if (oldIndex >= 0 && oldIndex != newIndex)
+            _conversations.Move(oldIndex, newIndex);
+    }
 
-        var stored = await _persistence.PersistAsync(new ChatMessage(Guid.NewGuid(), row.Id, role, content, DateTimeOffset.UtcNow), token);
-        if (stored is null || _disposed || !_conversations.Contains(row))
-            return null;
-
-        row.Merge([stored]);
-        if (role == MessageRole.User && row.Draft == content)
-        {
-            row.Draft = "";
-            if (ReferenceEquals(row, SelectedConversation))
-                OnPropertyChanged(nameof(MessageInput));
-        }
-        if (ReferenceEquals(row, SelectedConversation))
-            OnPropertyChanged(nameof(HasMessages));
-
-        return await _persistence.ReadResponseContextAsync(row.Id, Math.Min(_pageSize, 48), token);
+    private Task<Conversation?> AppendMessageAsync(ConversationItem row, MessageRole role, string content, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return Task.FromResult(_store.AddMessage(row.Id, role, content));
     }
 
     private static CancellationTokenSource? CancelResponse(ConversationItem row)

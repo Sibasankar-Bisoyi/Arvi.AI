@@ -161,6 +161,76 @@ public sealed partial class ChatViewModel
 
     private readonly CancellationTokenSource _lifetime = new();
 
+    private async Task RunPersistentTurnAsync(ConversationItem row, Guid operation, string content,
+        string? model, CancellationToken token)
+    {
+        try
+        {
+            var result = await _persistence!.RunTurnAsync(operation, row.Id, content, Math.Min(_pageSize, 48),
+                _responses, model, context =>
+                {
+                    if (_disposed || !_conversations.Contains(row)) return;
+                    row.Merge(context.Messages);
+                    ApplySnapshot(row, context);
+                    row.PendingReply.Status = "Thinking...";
+                    _logger.LogDebug(140, "Response started {Operation}", operation);
+                }, text =>
+                {
+                    if (_disposed || token.IsCancellationRequested) return;
+                    row.StreamingPreview = text;
+                    row.PendingReply.Content = text;
+                    row.PendingReply.Status = "Generating...";
+                    if (ReferenceEquals(row, SelectedConversation)) OnPropertyChanged(nameof(StreamingPreview));
+                }, (handle, budget) =>
+                {
+                    _scheduledRequest = handle;
+                    if (handle.Status == InferenceRequestStatus.Waiting) row.PendingReply.Status = "Waiting in queue...";
+                    _ = ObserveStartAsync(handle, row);
+                    _logger.LogInformation(146, "Context budget {EstimatedPromptTokens} {ContextLength} {IncludedTurns}",
+                        budget.EstimatedPrompt, budget.ContextLength, budget.IncludedTurns);
+                }, token, chunk => _logger.LogInformation(145,
+                    "Local inference metrics {PromptTokens} {GeneratedTokens} {LoadMs} {PromptMs} {GenerationMs} {DurationMs} {StateCode}",
+                    chunk.Metrics?.PromptTokens, chunk.Metrics?.GeneratedTokens,
+                    (long?)chunk.Metrics?.Load?.TotalMilliseconds, (long?)chunk.Metrics?.Prompt?.TotalMilliseconds,
+                    (long?)chunk.Metrics?.Generation?.TotalMilliseconds, (long?)chunk.Metrics?.Total?.TotalMilliseconds,
+                    chunk.FinishReason == "length" ? 1 : 0), userSaved: savedUser =>
+                {
+                    if (_disposed || !_conversations.Contains(row)) return;
+                    row.Merge([savedUser]);
+                    if (row.Draft == content)
+                    {
+                        row.Draft = "";
+                        if (ReferenceEquals(row, SelectedConversation)) OnPropertyChanged(nameof(MessageInput));
+                    }
+                    if (ReferenceEquals(row, SelectedConversation)) OnPropertyChanged(nameof(HasMessages));
+                });
+
+            if (_disposed || !_conversations.Contains(row)) return;
+            if (result.SavedReply is { } saved)
+            {
+                row.Merge([saved]);
+                row.Touch(saved.CreatedAt);
+                MoveToHistoryPosition(row);
+            }
+            if (result.UnsavedReply is { } unsaved) row.UnsavedReplies.Add(unsaved);
+            if (result.StorageFailed)
+            {
+                if (result.Error is { } failure) ReportStorageFailure(failure);
+                SetError(row, "Chat history could not be saved. Check Diagnostics.");
+            }
+            else if (!result.Cancelled && result.Error is { } error)
+            {
+                _logger.LogWarning(143, "Chat response failed {Operation}", operation);
+                SetError(row, error is LLMException llmError ? llmError.Message : "Arvi could not generate a response.");
+            }
+        }
+        finally
+        {
+            _scheduledRequest = null;
+            OnPropertyChanged(nameof(GenerationStatus));
+        }
+    }
+
     private async Task<string> ReadReplyAsync(ConversationItem row, Conversation context,
         IStreamingChatResponseService streaming, string model, CancellationToken token)
     {

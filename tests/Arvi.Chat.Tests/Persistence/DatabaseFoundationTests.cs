@@ -482,6 +482,65 @@ public sealed class DatabaseFoundationTests
         Assert.IsNull(await restoredPrompts.FindAsync(custom));
     }
 
+    [DataTestMethod]
+    [DataRow("success", MessageStatus.Completed, "part remainder")]
+    [DataRow("cancel", MessageStatus.Cancelled, "part")]
+    [DataRow("failure", MessageStatus.Failed, "part")]
+    public async Task ChatTurnOwnsPersistenceAndRejectsDuplicateRequests(string outcome, MessageStatus status, string expected)
+    {
+        using var profile = new DatabaseProfile();
+        using var services = profile.BuildServices();
+        Assert.AreEqual(DatabaseStatus.Ready, (await services.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+        var conversations = services.GetRequiredService<IConversationRepository>();
+        var conversation = await conversations.CreateAsync();
+        var service = services.GetRequiredService<Arvi.Application.Services.ChatPersistenceService>();
+        var runtime = new LifecycleStream(outcome);
+        using var cancel = new CancellationTokenSource();
+        var request = Guid.NewGuid();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = service.RunTurnAsync(request, conversation.Id, "question", 48, runtime, "test",
+            context => Assert.AreEqual(conversation.Id, context.Id), _ => entered.TrySetResult(), null, cancel.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var duplicate = await service.RunTurnAsync(request, conversation.Id, "question", 48, runtime, "test", _ => { }, _ => { }, null, default);
+        Assert.IsInstanceOfType<LLMException>(duplicate.Error);
+        if (outcome == "cancel") cancel.Cancel();
+        runtime.Release.TrySetResult();
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.AreEqual(status, result.SavedReply?.Status);
+        Assert.AreEqual(expected, result.SavedReply?.Content);
+        Assert.AreEqual(1, runtime.Disposals);
+        var replay = await service.RunTurnAsync(request, conversation.Id, "question", 48, runtime, "test", _ => { }, _ => { }, null, default);
+        Assert.IsInstanceOfType<LLMException>(replay.Error);
+        var messages = await services.GetRequiredService<IMessageRepository>().ListAsync(conversation.Id, null, 48);
+        Assert.AreEqual(2, messages.Count);
+        Assert.AreEqual(request, messages[0].Id);
+        Assert.AreEqual(conversation.Id, messages[1].ConversationId);
+        Assert.IsTrue(messages[0].SequenceNumber < messages[1].SequenceNumber);
+    }
+
+    private sealed class LifecycleStream(string outcome) : IStreamingChatResponseService
+    {
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Disposals { get; private set; }
+        public Task ValidateAsync(string model, CancellationToken token) => Task.CompletedTask;
+        public Task<string> GenerateResponseAsync(Conversation conversation, CancellationToken token) =>
+            throw new NotSupportedException();
+        public async IAsyncEnumerable<LLMStreamChunk> StreamAsync(Conversation conversation, string model,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+        {
+            try
+            {
+                yield return new("part", null, false, null, null);
+                await Release.Task.WaitAsync(token);
+                if (outcome == "failure") throw new InvalidOperationException("Test runtime failed.");
+                yield return new(" remainder", null, true, null, "stop");
+            }
+            finally { Disposals++; }
+        }
+    }
+
     private sealed class DatabaseProfile : IApplicationPaths, IDisposable
     {
         public string DataDirectory { get; } = Path.Combine(Path.GetTempPath(), $"Arvi-db-tests-{Guid.NewGuid():N}");

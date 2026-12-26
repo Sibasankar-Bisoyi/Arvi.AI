@@ -1,3 +1,10 @@
+using Arvi.Application.Abstractions.AI;
+using System.Diagnostics;
+using System.Text;
+using Arvi.Application.Contracts.AI;
+using Arvi.Application.Contracts.Inference;
+using Arvi.Application.Exceptions;
+using Arvi.Domain.Enums;
 using System.Collections.Immutable;
 using Arvi.Application.Interfaces;
 using Arvi.Domain.Entities;
@@ -6,6 +13,131 @@ namespace Arvi.Application.Services;
 
 public sealed class ChatPersistenceService(IConversationRepository conversations, IMessageRepository messages)
 {
+    private readonly SemaphoreSlim _generation = new(1);
+
+    public async Task<ChatTurnResult> RunTurnAsync(Guid requestId, Guid conversationId, string content, int pageSize,
+        IChatResponseService responses, string? model, Action<Conversation> accepted,
+        Action<string> preview, Action<InferenceHandle, ContextBudget>? queued, CancellationToken token,
+        Action<LLMStreamChunk>? completedChunk = null, Action<ChatMessage>? userSaved = null)
+    {
+        if (!await _generation.WaitAsync(0, token))
+            return new(null, null, new LLMException(LLMErrorCode.InvalidRequest), false, false);
+
+        var answer = new StringBuilder();
+        var status = MessageStatus.Completed;
+        Exception? inferenceError = null;
+        var assistant = new ChatMessage(Guid.NewGuid(), conversationId, MessageRole.Assistant, "", DateTimeOffset.UtcNow);
+        var saving = false;
+        try
+        {
+            saving = true;
+            if (await messages.GetAsync(requestId, token) is not null)
+                return new(null, null, new LLMException(LLMErrorCode.InvalidRequest), false, false);
+
+            saving = false;
+            var streaming = responses as IStreamingChatResponseService;
+            if (streaming is not null)
+                await streaming.ValidateAsync(model!, token);
+
+            saving = true;
+            var user = new ChatMessage(requestId, conversationId, MessageRole.User, content, DateTimeOffset.UtcNow);
+            if (await messages.AddAsync(user, token) is not { } storedUser)
+                return new(null, null, null, true, false);
+            userSaved?.Invoke(storedUser);
+            var context = await ReadResponseContextAsync(conversationId, pageSize, token);
+            if (context is null)
+                return new(null, null, null, false, false);
+
+            accepted(context);
+            saving = false;
+            try
+            {
+                if (streaming is null)
+                    answer.Append(await responses.GenerateResponseAsync(context, token));
+                else
+                {
+                    IAsyncEnumerable<LLMStreamChunk> chunks;
+                    InferenceHandle? handle = null;
+                    if (streaming is ChatResponseService managed)
+                    {
+                        var submission = await managed.SubmitAsync(context, model!, token);
+                        handle = submission.Handle;
+                        queued?.Invoke(handle, submission.Budget);
+                        chunks = ChatResponseService.ReadCompletedStreamAsync(handle, token);
+                    }
+                    else chunks = streaming.StreamAsync(context, model!, token);
+
+                    var last = Stopwatch.GetTimestamp();
+                    var completed = false;
+                    try
+                    {
+                        await foreach (var chunk in chunks.WithCancellation(token))
+                        {
+                            if (answer.Length + chunk.Content.Length > 120_000)
+                                throw new LLMException(LLMErrorCode.InvalidResponse);
+                            var first = answer.Length == 0;
+                            answer.Append(chunk.Content);
+                            if (answer.Length > 0 && (first || chunk.Done ||
+                                Stopwatch.GetElapsedTime(last) >= TimeSpan.FromMilliseconds(60)))
+                            {
+                                preview(answer.ToString());
+                                last = Stopwatch.GetTimestamp();
+                            }
+                            if (!chunk.Done) continue;
+                            completedChunk?.Invoke(chunk);
+                            completed = true;
+                            break;
+                        }
+                    }
+                    finally
+                    {
+                        if (handle is not null && !handle.Completion.IsCompleted)
+                        {
+                            await handle.CancelAsync();
+                            await handle.Completion;
+                        }
+                    }
+                    if (!completed) throw new LLMException(LLMErrorCode.StreamInterrupted);
+                }
+                token.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(answer.ToString()))
+                    throw new LLMException(LLMErrorCode.StreamInterrupted);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                status = MessageStatus.Cancelled;
+            }
+            catch (Exception error)
+            {
+                inferenceError = error;
+                status = token.IsCancellationRequested ? MessageStatus.Cancelled : MessageStatus.Failed;
+            }
+
+            var response = answer.ToString();
+            if (string.IsNullOrWhiteSpace(response))
+                return new(null, null, inferenceError, false, status == MessageStatus.Cancelled);
+
+            assistant = assistant with { Content = response, Status = status, CreatedAt = DateTimeOffset.UtcNow };
+            saving = true;
+            // The terminal write has its own deadline because Stop also cancels the inference token.
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var saved = await messages.AddAsync(assistant, deadline.Token);
+            return new(saved, saved is null ? assistant : null, inferenceError, saved is null, status == MessageStatus.Cancelled);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested && string.IsNullOrEmpty(assistant.Content))
+        {
+            return new(null, null, null, false, true);
+        }
+        catch (Exception error)
+        {
+            return new(null, string.IsNullOrEmpty(assistant.Content) ? null : assistant, error, saving, token.IsCancellationRequested);
+        }
+        finally
+        {
+            _generation.Release();
+        }
+    }
+
     public Task<ChatMessage?> PersistAsync(ChatMessage message, CancellationToken token = default) =>
         messages.AddAsync(message, token);
 
@@ -27,3 +159,7 @@ public sealed class ChatPersistenceService(IConversationRepository conversations
         return conversation with { Messages = page.ToImmutableArray() };
     }
 }
+
+
+public sealed record ChatTurnResult(ChatMessage? SavedReply, ChatMessage? UnsavedReply, Exception? Error,
+    bool StorageFailed, bool Cancelled);

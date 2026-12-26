@@ -46,6 +46,8 @@ public sealed class ConversationItem : ObservableObject
     internal string? Error { get; set; }
     internal CancellationTokenSource? Generation { get; set; }
 
+    internal void Touch(DateTimeOffset timestamp) => UpdatedAt = timestamp > UpdatedAt ? timestamp : UpdatedAt;
+
     internal void Update(Conversation conversation)
     {
         UpdatedAt = conversation.UpdatedAt;
