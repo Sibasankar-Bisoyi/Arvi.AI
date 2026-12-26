@@ -32,7 +32,8 @@ public sealed partial class SettingsViewModel : BaseViewModel
                              ISettingsDialogs dialogs, IDataFolderService folder, IApplicationPaths paths,
                              SettingsSaveCoordinator? saveCoordinator = null, IStartupService? startup = null,
                              DiagnosticsViewModel? diagnostics = null, ErrorDialogService? errors = null,
-                             ILogger<SettingsViewModel>? logger = null, DataStorageViewModel? dataStorage = null)
+                             ILogger<SettingsViewModel>? logger = null, DataStorageViewModel? dataStorage = null,
+                             InferenceSettingsViewModel? inferenceSettings = null)
     {
         _settings = settings;
         _validator = validator;
@@ -43,6 +44,7 @@ public sealed partial class SettingsViewModel : BaseViewModel
         _startup = startup;
         Diagnostics = diagnostics;
         DataStorage = dataStorage;
+        InferenceSettings = inferenceSettings;
         _errors = errors;
         _logger = logger;
         _editorBase = settings.Current.Settings;
@@ -56,12 +58,13 @@ public sealed partial class SettingsViewModel : BaseViewModel
         new(SettingsCategory.General, "General"),
         new(SettingsCategory.Appearance, "Appearance"),
         new(SettingsCategory.Chat, "Chat"),
-        new(SettingsCategory.Runtime, "AI Runtime"),
+        new(SettingsCategory.Runtime, "AI Models"),
         new(SettingsCategory.Privacy, "Privacy"),
         new(SettingsCategory.Diagnostics, "Diagnostics"),
         new(SettingsCategory.DataStorage, "Data & Storage"),
         new(SettingsCategory.About, "About")
     ];
+    public InferenceSettingsViewModel? InferenceSettings { get; }
     public DataStorageViewModel? DataStorage { get; }
     public DiagnosticsViewModel? Diagnostics { get; }
     public IReadOnlyList<ApplicationLogLevel> LoggingLevels { get; } = Enum.GetValues<ApplicationLogLevel>();
@@ -82,6 +85,7 @@ public sealed partial class SettingsViewModel : BaseViewModel
     partial void OnRetentionDaysChanged(int value) => EditorChanged();
     partial void OnSelectedCategoryChanged(SettingsCategory value)
     {
+        InferenceSettings?.SetActive(value == SettingsCategory.Runtime);
         if (value == SettingsCategory.DataStorage && DataStorage?.RefreshCommand.CanExecute(null) == true)
             DataStorage.RefreshCommand.Execute(null);
         if (value == SettingsCategory.Diagnostics && Diagnostics?.RefreshDiagnosticsCommand.CanExecute(null) == true)

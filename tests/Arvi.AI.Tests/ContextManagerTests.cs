@@ -1,0 +1,60 @@
+using System.Collections.Immutable;
+using Arvi.Application.Contracts.AI;
+using Arvi.Application.Exceptions;
+using Arvi.Application.Services.Context;
+using Arvi.Domain.Entities;
+using Arvi.Domain.Enums;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Arvi.AI.Tests;
+
+[TestClass]
+public sealed class ContextManagerTests
+{
+    private readonly ContextManager _manager = new(new Utf8TokenEstimator());
+    private static readonly Guid Id = Guid.NewGuid();
+    private static ChatMessage Msg(MessageRole role, string content, MessageStatus status = MessageStatus.Completed) =>
+        new(Guid.NewGuid(), Id, role, content, DateTimeOffset.UtcNow) { Status = status };
+    private static Conversation History(params ChatMessage[] messages) =>
+        new(Id, "Context test", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, false, messages.ToImmutableArray());
+
+    [TestMethod]
+    public void RecentCompleteTurnsKeepOrderAndCurrentUserAppearsOnce()
+    {
+        var current = Msg(MessageRole.User, "now");
+        var history = History(Msg(MessageRole.User, new string('x', 300)), Msg(MessageRole.Assistant, "old"),
+            Msg(MessageRole.User, "failed"), Msg(MessageRole.Assistant, "discard", MessageStatus.Failed),
+            Msg(MessageRole.User, "recent"), Msg(MessageRole.Assistant, "answer"), current);
+        var result = _manager.Build(history, "system", new(ContextLength: 512, MaxOutputTokens: 128));
+        CollectionAssert.AreEqual(new[] { "system", "recent", "answer", "now" },
+            result.Messages.Select(message => message.Content).ToArray());
+        Assert.AreEqual(7, history.Messages.Length);
+        Assert.AreEqual(1, result.Budget.IncludedTurns);
+    }
+
+    [TestMethod]
+    public void MandatoryMessagesFitExactBoundaryButNeverTruncate()
+    {
+        var options = new LLMGenerationOptions(ContextLength: 512, MaxOutputTokens: 128);
+        var accepted = _manager.Build(History(Msg(MessageRole.User, new string('x', 223))), "s", options);
+        Assert.AreEqual(256, accepted.Budget.EstimatedPrompt);
+        Assert.AreEqual(128, accepted.Budget.ReservedOutput);
+        Assert.AreEqual(LLMErrorCode.ContextLimitExceeded, Assert.ThrowsException<LLMException>(() =>
+            _manager.Build(History(Msg(MessageRole.User, new string('x', 224))), "s", options)).Code);
+        Assert.AreEqual(LLMErrorCode.ContextLimitExceeded, Assert.ThrowsException<LLMException>(() =>
+            _manager.Build(History(Msg(MessageRole.User, "short")), new string('x', 380), options)).Code);
+    }
+
+    [TestMethod]
+    public void MultilingualAndCodeUseConservativeUtf8BudgetAndRuntimeLimit()
+    {
+        var text = "var result = \"??\";";
+        var result = _manager.Build(History(Msg(MessageRole.User, text)), "s",
+            new(ContextLength: 4096, MaxOutputTokens: 128), modelContext: 1024);
+        Assert.AreEqual(1024, result.Budget.ContextLength);
+        Assert.IsTrue(result.Budget.EstimatedPrompt > text.Length + 32);
+        Assert.ThrowsException<LLMException>(() => _manager.Build(History(Msg(MessageRole.User, "x")), "s",
+            new(ContextLength: 512, MaxOutputTokens: 300)));
+        Assert.ThrowsException<LLMException>(() => _manager.Build(History(), "s", new()));
+    }
+}

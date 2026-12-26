@@ -23,3 +23,4 @@ Dashboard, Chat, and Settings are implemented. Agents, Memory, and Documents are
 - [Performance](docs/Performance.md)
 - [Stage 1 validation](docs/Stage1-Validation.md)
 - [Local Ollama integration](docs/stage-03/csharp-integration/csharp-integration.md)
+- [Inference management and Stage 3 verification](docs/stage-03/stage-03-final-report.md)

@@ -1,3 +1,5 @@
+using Arvi.Application.Abstractions.AI;
+using Arvi.Application.Contracts.Inference;
 using System.Diagnostics;
 using Arvi.Infrastructure.Logging;
 using Serilog;
@@ -55,7 +57,8 @@ public partial class App : System.Windows.Application
             .ConfigureServices((context, services) =>
             {
                 services.AddSingleton<IConversationStore, InMemoryConversationStore>();
-                services.AddLocalInference(context.Configuration.GetSection("Ollama").Get<OllamaOptions>() ?? new());
+                services.AddLocalInference(context.Configuration.GetSection("Ollama").Get<OllamaOptions>() ?? new(),
+                    context.Configuration.GetSection("InferenceScheduler").Get<InferenceSchedulerOptions>());
                 services.AddSingleton<DialogService>();
                 services.AddSingleton<IChatDialogs>(provider => provider.GetRequiredService<DialogService>());
                 services.AddSingleton<ISettingsDialogs>(provider => provider.GetRequiredService<DialogService>());
@@ -65,6 +68,7 @@ public partial class App : System.Windows.Application
                 services.AddSingleton(_runtime);
                 services.AddSingleton<IDiagnosticsService, DiagnosticsService>();
                 services.AddSingleton<DiagnosticsViewModel>();
+                services.AddSingleton<InferenceSettingsViewModel>();
                 services.AddSingleton<ErrorDialogService>();
                 services.AddSingleton<GlobalExceptionHandler>();
                 services.AddSingleton<SettingsValidator>();
@@ -285,11 +289,13 @@ public partial class App : System.Windows.Application
             {
                 Cleanup(() => host.Services.GetService<ChatViewModel>()?.Dispose(), 121);
                 Cleanup(() => host.Services.GetService<SystemTrayService>()?.Dispose(), 122);
+                Cleanup(() => host.Services.GetService<InferenceSettingsViewModel>()?.Dispose());
                 if (host.Services.GetService<IThemeService>() is IDisposable theme)
                     Cleanup(theme.Dispose);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 try
                 {
+                    await ObserveShutdownAsync(host.Services.GetRequiredService<IInferenceScheduler>().StopAsync(), timeout.Token, 0);
                     await ObserveShutdownAsync(host.Services.GetRequiredService<LLMHealthService>().StopAsync(), timeout.Token, 0);
                     await ObserveShutdownAsync(host.Services.GetRequiredService<DataStorageViewModel>().StopAsync(), timeout.Token, 0);
                     if (_automaticBackups is { } automatic)

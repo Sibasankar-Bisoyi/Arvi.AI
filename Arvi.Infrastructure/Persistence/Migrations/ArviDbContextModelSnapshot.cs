@@ -60,6 +60,149 @@ namespace Arvi.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Arvi.Domain.Entities.ModelConfiguration", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ContextLength")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Digest")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsDefault")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("KeepAliveSeconds")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("MaxOutputTokens")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Model")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Reasoning")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("RepeatPenalty")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("Temperature")
+                        .HasColumnType("REAL");
+
+                    b.Property<Guid?>("TemplateId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("TimeoutSeconds")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("TopK")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("TopP")
+                        .HasColumnType("REAL");
+
+                    b.Property<DateTime>("UpdatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IsDefault")
+                        .IsUnique()
+                        .HasFilter("IsDefault = 1");
+
+                    b.HasIndex("TemplateId");
+
+                    b.HasIndex("Provider", "Model")
+                        .IsUnique();
+
+                    b.ToTable("ModelConfigurations", (string)null);
+                });
+
+            modelBuilder.Entity("Arvi.Domain.Entities.PromptTemplate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("BuiltIn")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("PromptTemplates", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("518355e3-9079-4e5b-9600-000000000001"),
+                            BuiltIn = true,
+                            Content = "You are Arvi, a helpful local assistant. Give clear, accurate answers. Acknowledge uncertainty. Do not claim access to tools, files, internet services, or system resources you cannot access.",
+                            Name = "Default Assistant"
+                        },
+                        new
+                        {
+                            Id = new Guid("518355e3-9079-4e5b-9600-000000000002"),
+                            BuiltIn = true,
+                            Content = "You are Arvi. Give concise programming help with correct, readable examples. State assumptions and limitations.",
+                            Name = "Coding Assistant"
+                        },
+                        new
+                        {
+                            Id = new Guid("518355e3-9079-4e5b-9600-000000000003"),
+                            BuiltIn = true,
+                            Content = "You are Arvi. Summarize the supplied text faithfully. Preserve key facts and distinguish uncertainty from fact.",
+                            Name = "Summarization"
+                        },
+                        new
+                        {
+                            Id = new Guid("518355e3-9079-4e5b-9600-000000000004"),
+                            BuiltIn = true,
+                            Content = "You are Arvi. Solve the question carefully. Give the answer and a concise explanation of the key steps.",
+                            Name = "Reasoning Assistant"
+                        },
+                        new
+                        {
+                            Id = new Guid("518355e3-9079-4e5b-9600-000000000005"),
+                            BuiltIn = true,
+                            Content = "You are Arvi. Follow the user's requested output schema. If no format is specified, use concise, labeled sections.",
+                            Name = "Structured Output"
+                        });
+                });
+
             modelBuilder.Entity("Arvi.Domain.Entities.UserSetting", b =>
                 {
                     b.Property<string>("Key")
@@ -125,6 +268,14 @@ namespace Arvi.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ConversationId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Arvi.Domain.Entities.ModelConfiguration", b =>
+                {
+                    b.HasOne("Arvi.Domain.Entities.PromptTemplate", null)
+                        .WithMany()
+                        .HasForeignKey("TemplateId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Arvi.Infrastructure.Persistence.ConversationRow", b =>

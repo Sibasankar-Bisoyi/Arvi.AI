@@ -41,5 +41,8 @@ public sealed class OllamaOptions
     public LLMGenerationOptions Generation => new(Temperature, ContextLength, MaxOutputTokens);
     internal static bool ValidGeneration(LLMGenerationOptions options) =>
         options.Temperature is >= 0 and <= 2 && options.ContextLength is >= 512 and <= 32768 &&
-        options.MaxOutputTokens is >= 1 and <= 4096;
+        options.MaxOutputTokens is >= 1 and <= 4096 &&
+        options.TopP is null or (> 0 and <= 1) && options.TopK is null or (>= 1 and <= 100) &&
+        options.RepeatPenalty is null or (>= 0.5 and <= 2) && options.KeepAliveSeconds is null or (>= 0 and <= 3600) &&
+        options.RequestTimeoutSeconds is null or (>= 1 and <= 600);
 }

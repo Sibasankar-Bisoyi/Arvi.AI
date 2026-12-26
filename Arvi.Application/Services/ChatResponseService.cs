@@ -1,13 +1,16 @@
+using System.Runtime.CompilerServices;
 using Arvi.Application.Abstractions.AI;
 using Arvi.Application.Contracts.AI;
+using Arvi.Application.Contracts.Inference;
 using Arvi.Application.Exceptions;
 using Arvi.Application.Interfaces;
+using Arvi.Application.Services.Inference;
 using Arvi.Domain.Entities;
-using Arvi.Domain.Enums;
 
 namespace Arvi.Application.Services;
 
-public sealed class ChatResponseService(ILLMClient client, string defaultModel) : IStreamingChatResponseService
+public sealed class ChatResponseService(ILLMClient client, IInferenceScheduler scheduler, IContextManager context,
+    InferencePreferences preferences, Func<string, LLMModelInfo?> knownModel) : IStreamingChatResponseService
 {
     public const int MaxPromptChars = 4000;
 
@@ -19,34 +22,49 @@ public sealed class ChatResponseService(ILLMClient client, string defaultModel) 
         if (!installed.Any(entry => entry.Name == model)) throw new LLMException(LLMErrorCode.ModelNotFound);
     }
 
-    public async Task<string> GenerateResponseAsync(Conversation conversation, CancellationToken cancellationToken) =>
-        (await client.ChatAsync(Build(conversation, defaultModel), cancellationToken).ConfigureAwait(false)).Content;
-
-    public IAsyncEnumerable<LLMStreamChunk> StreamAsync(Conversation conversation, string model, CancellationToken token) =>
-        client.StreamAsync(Build(conversation, model), token);
-
-    private static LLMRequest Build(Conversation conversation, string model)
+    public async Task<string> GenerateResponseAsync(Conversation conversation, CancellationToken cancellationToken)
     {
-        var messages = new List<LLMMessage>();
-        var remaining = 8000;
-        foreach (var message in conversation.Messages.Reverse())
+        var model = await preferences.DefaultModelAsync(cancellationToken).ConfigureAwait(false);
+        var answer = new System.Text.StringBuilder();
+        await foreach (var chunk in StreamAsync(conversation, model, cancellationToken).ConfigureAwait(false))
+            answer.Append(chunk.Content);
+        return answer.ToString();
+    }
+
+    public async IAsyncEnumerable<LLMStreamChunk> StreamAsync(Conversation conversation, string model,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        var (handle, _) = await SubmitAsync(conversation, model, token).ConfigureAwait(false);
+        await foreach (var chunk in ReadCompletedStreamAsync(handle, token).ConfigureAwait(false)) yield return chunk;
+    }
+
+    public async Task<(InferenceHandle Handle, ContextBudget Budget)> SubmitAsync(Conversation conversation, string model, CancellationToken token)
+    {
+        (ModelConfiguration Model, PromptTemplate Prompt) profile;
+        try { profile = await preferences.ResolveAsync(model, token).ConfigureAwait(false); }
+        catch (Exception error) when (error is not (OperationCanceledException or LLMException))
+        { throw new LLMException(LLMErrorCode.ConfigurationPersistenceFailed); }
+
+        var (configuration, prompt) = profile;
+        var capabilities = knownModel(model);
+        var options = new LLMGenerationOptions(configuration.Temperature, configuration.ContextLength,
+            configuration.MaxOutputTokens, TopP: configuration.TopP, TopK: configuration.TopK,
+            RepeatPenalty: configuration.RepeatPenalty, KeepAliveSeconds: configuration.KeepAliveSeconds,
+            Reasoning: configuration.Reasoning && capabilities?.Capabilities?.Contains("thinking") == true,
+            RequestTimeoutSeconds: configuration.TimeoutSeconds);
+        var built = context.Build(conversation, prompt.Content, options, capabilities?.ContextLength);
+        var request = new LLMRequest(model, built.Messages, options with { ContextLength = built.Budget.ContextLength });
+        return (scheduler.Submit(new(request, configuration.TimeoutSeconds, conversation.Id), token), built.Budget);
+    }
+
+    public static async IAsyncEnumerable<LLMStreamChunk> ReadCompletedStreamAsync(InferenceHandle handle,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        await foreach (var chunk in handle.ReadAsync(token).ConfigureAwait(false))
         {
-            if (message.Status != MessageStatus.Completed) continue;
-            if (messages.Count == 20 || message.Content.Length > remaining)
-            {
-                if (messages.Count == 0) throw new LLMException(LLMErrorCode.InvalidRequest);
-                break;
-            }
-            remaining -= message.Content.Length;
-            var role = message.Role switch
-            {
-                MessageRole.System => LLMRole.System,
-                MessageRole.Assistant => LLMRole.Assistant,
-                _ => LLMRole.User
-            };
-            messages.Add(new(role, message.Content));
+            if (chunk.Done && (await handle.Completion.ConfigureAwait(false)).Error is { } error)
+                throw new LLMException(error);
+            yield return chunk;
         }
-        messages.Reverse();
-        return new(model, messages);
     }
 }

@@ -1,3 +1,5 @@
+using Arvi.Application.Contracts.Inference;
+using Arvi.Application.Services;
 using System.Diagnostics;
 using Arvi.AI.Ollama;
 using Arvi.Application.Abstractions.AI;
@@ -77,5 +79,67 @@ public sealed class LiveOllamaTests
             await client.UnloadAsync(model.Name, cleanup.Token);
             Assert.IsFalse((await client.GetLoadedModelsAsync(cleanup.Token)).Any(item => item.Name == model.Name));
         }
+    }
+
+    [TestMethod, TestCategory("LiveOllama")]
+    public async Task SchedulerQueuesCancelsAndStreamsRepeatedRequests()
+    {
+        if (Environment.GetEnvironmentVariable("ARVI_OLLAMA_LIVE") != "1")
+            Assert.Inconclusive("Set ARVI_OLLAMA_LIVE=1 to use the dedicated local runtime.");
+        var options = new OllamaOptions
+        {
+            BaseAddress = Environment.GetEnvironmentVariable("ARVI_OLLAMA_URL") ?? "http://127.0.0.1:11435"
+        };
+        await using var services = new ServiceCollection().AddLocalInference(options).BuildServiceProvider();
+        var scheduler = services.GetRequiredService<IInferenceScheduler>();
+        var client = services.GetRequiredService<ILLMClient>();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var token = deadline.Token;
+        Assert.IsFalse((await client.GetLoadedModelsAsync(token)).Any(model => model.Name == options.DefaultModel),
+            "Use an isolated server with the test model initially unloaded.");
+        InferenceRequest Prompt(string text, int output = 128) =>
+            new(new(options.DefaultModel, [new(LLMRole.User, text)], new(MaxOutputTokens: output)));
+
+        try
+        {
+            var active = scheduler.Submit(Prompt("List fifty distinct fruits and vegetables."), token);
+            var cancelled = scheduler.Submit(Prompt("Skip me.", 16), token);
+            var next = scheduler.Submit(Prompt("Name one fruit." , 32), token);
+            Assert.AreEqual(1, scheduler.Snapshot.Active);
+            Assert.AreEqual(2, scheduler.Snapshot.Waiting);
+            await cancelled.CancelAsync();
+            Assert.AreEqual(InferenceRequestStatus.Cancelled, (await cancelled.Completion.WaitAsync(token)).Status);
+
+            await foreach (var chunk in active.ReadAsync(token))
+            {
+                if (chunk.Content.Length == 0) continue;
+                await active.CancelAsync();
+                break;
+            }
+            Assert.AreEqual(InferenceRequestStatus.Cancelled, (await active.Completion.WaitAsync(token)).Status);
+            await MeasureAsync(next, token);
+            for (var repeat = 0; repeat < 2; repeat++)
+                await MeasureAsync(scheduler.Submit(Prompt("Name one fruit.", 32), token), token);
+            Assert.AreEqual(3L, scheduler.Snapshot.Completed);
+        }
+        finally
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+            await scheduler.ChangeResidencyAsync(options.DefaultModel, load: false, cleanup.Token);
+            Assert.IsFalse((await client.GetLoadedModelsAsync(cleanup.Token)).Any(model => model.Name == options.DefaultModel));
+        }
+    }
+
+    private async Task MeasureAsync(InferenceHandle handle, CancellationToken token)
+    {
+        var clock = Stopwatch.StartNew();
+        double? first = null;
+        await foreach (var chunk in ChatResponseService.ReadCompletedStreamAsync(handle, token))
+            if (chunk.Content.Length > 0) first ??= clock.Elapsed.TotalMilliseconds;
+        var result = await handle.Completion;
+        Assert.AreEqual(InferenceRequestStatus.Completed, result.Status);
+        Assert.IsNotNull(first);
+        TestContext.WriteLine($"Queue {result.QueueTime.TotalMilliseconds:F1} ms; first visible from read {first:F1} ms; " +
+            $"execution {result.ExecutionTime.TotalMilliseconds:F1} ms; {result.Metrics?.TokensPerSecond:F1} tokens/s.");
     }
 }

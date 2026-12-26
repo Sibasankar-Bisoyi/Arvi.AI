@@ -85,12 +85,20 @@ internal static class DatabaseFiles
             throw new InvalidDataException("This database schema is incompatible with this version of Arvi.AI.");
         if (migrations.Count >= 2)
         {
-            foreach (var (table, columns) in new Dictionary<string, string[]>
+            var required = new Dictionary<string, string[]>
             {
                 ["Conversations"] = ["Id", "Title", "CreatedAt", "UpdatedAt", "LastMessageAt", "IsArchived", "IsTitleManuallySet", "NextSequence"],
                 ["Messages"] = ["Id", "ConversationId", "Role", "Content", "CreatedAt", "SequenceNumber", "Status"],
                 ["UserSettings"] = ["Key", "Value", "UpdatedAtUtc"]
-            })
+            };
+            if (migrations.Any(id => id.EndsWith("_InferenceSettings", StringComparison.Ordinal)))
+            {
+                required["PromptTemplates"] = ["Id", "Name", "Content", "BuiltIn"];
+                required["ModelConfigurations"] = ["Id", "Provider", "Model", "Digest", "DisplayName", "IsDefault",
+                    "ContextLength", "Temperature", "TopP", "TopK", "MaxOutputTokens", "RepeatPenalty",
+                    "KeepAliveSeconds", "TimeoutSeconds", "Reasoning", "TemplateId", "CreatedUtc", "UpdatedUtc"];
+            }
+            foreach (var (table, columns) in required)
             {
                 using var shape = db.CreateCommand();
                 shape.CommandText = $"SELECT * FROM \"{table}\" LIMIT 0";

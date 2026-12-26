@@ -52,7 +52,7 @@ public partial class MainViewModel : BaseViewModel
             SelectedNavigationItem = item;
     }
 
-    public bool HasPendingSettings => _settings.HasUnsavedChanges || _settings.IsSaving;
+    public bool HasPendingSettings => _settings.HasUnsavedChanges || _settings.IsSaving || _settings.InferenceSettings is { HasDrafts: true } or { Busy: true };
     public Task<bool> ConfirmCloseAsync() => _settings.TryLeaveAsync();
 
     [RelayCommand]

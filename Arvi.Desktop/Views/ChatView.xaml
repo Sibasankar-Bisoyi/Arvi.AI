@@ -171,7 +171,7 @@
                     <TextBlock Text="{Binding StreamingPreview}" TextWrapping="Wrap"
                                Style="{StaticResource SecondaryTextStyle}" Margin="8,4"/>
                 </ScrollViewer>
-                <TextBlock Text="Generating response..." Style="{StaticResource SecondaryTextStyle}"
+                <TextBlock Text="{Binding GenerationStatus}" Style="{StaticResource SecondaryTextStyle}"
                            AutomationProperties.LiveSetting="Polite" Margin="0,0,0,6"
                            Visibility="{Binding IsGenerating, Converter={StaticResource VisibleWhenTrue}}"/>
                 <TextBlock Text="{Binding ErrorMessage}" AutomationProperties.LiveSetting="Polite">

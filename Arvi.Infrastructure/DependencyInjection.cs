@@ -1,3 +1,4 @@
+using Arvi.Application.Abstractions.Persistence;
 using Arvi.Infrastructure.Persistence.Backup;
 using Arvi.Infrastructure.Persistence.Restore;
 using Arvi.Infrastructure.Persistence.Maintenance;
@@ -36,6 +37,8 @@ public static class DependencyInjection
             SqliteDatabase.Configure(builder, provider.GetRequiredService<DatabasePathProvider>().Resolve(), options, readiness, provider.GetRequiredService<IDatabaseOperationCoordinator>());
         });
         services.AddSingleton<DatabaseSession>();
+        services.AddSingleton<IModelConfigurationRepository, ModelConfigurationRepository>();
+        services.AddSingleton<IPromptTemplateRepository, PromptTemplateRepository>();
         services.AddSingleton<IConversationRepository, ConversationRepository>();
         services.AddSingleton<IMessageRepository, MessageRepository>();
         services.AddSingleton<Arvi.Application.Services.ChatPersistenceService>();

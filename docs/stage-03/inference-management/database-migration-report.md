@@ -1,0 +1,7 @@
+# Database migration and protection
+
+The additive InferenceSettings EF migration introduces ModelConfigurations and PromptTemplates. It seeds five built-in prompts once, using fixed identifiers. Startup does not replace edited prompts. Model profiles have a unique provider plus tag index, a filtered unique default index, and a restricted prompt foreign key. Writing a new default clears the previous one in the same SQLite transaction. Queue capacity and the global default prompt use existing UserSettings storage. Changing or deleting the global prompt is checked in a transaction with the template repository.
+
+The existing initializer takes a verified SQLite backup before applying pending migrations to a recognized database. If backup fails, migration does not proceed. Its migration journal and existing restore path remain in effect. Backup verification now checks the two new table shapes after the new migration is recorded, and still accepts supported older backups. No production database was migrated during development verification.
+
+The automated upgrade test created a Stage 2 SQLite profile with a conversation, message and preference, applied the normal initializer, verified the pre-migration backup and checked integrity. Fresh-database and restart tests verified prompt seeding and preservation of edits, referenced template protection, concurrent model default changes, and model/template persistence.

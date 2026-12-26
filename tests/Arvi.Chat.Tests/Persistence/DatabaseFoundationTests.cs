@@ -1,3 +1,7 @@
+using Arvi.Application.Abstractions.Persistence;
+using Arvi.Application.Contracts.AI;
+using Arvi.Application.Exceptions;
+using Arvi.Application.Services.Prompts;
 using Arvi.Domain.Entities;
 using Arvi.Domain.Enums;
 using Arvi.Application.Models.Settings;
@@ -52,8 +56,9 @@ public sealed class DatabaseFoundationTests
         var baseline = applied[0];
         StringAssert.EndsWith(applied[1], "_AddInitialDatabaseModules");
         StringAssert.EndsWith(baseline, "_InitialDatabase");
-        Assert.AreEqual(2L, Scalar(connection, "SELECT count(*) FROM __EFMigrationsHistory"));
-        Assert.AreEqual(3L, Scalar(connection,
+        StringAssert.EndsWith(applied[2], "_InferenceSettings");
+        Assert.AreEqual(3L, Scalar(connection, "SELECT count(*) FROM __EFMigrationsHistory"));
+        Assert.AreEqual(5L, Scalar(connection,
             "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__EF%'"));
         Console.WriteLine($"First creation and migration: {result.Duration.TotalMilliseconds:F1} ms");
     }
@@ -104,7 +109,7 @@ public sealed class DatabaseFoundationTests
         var init = await restarted.GetRequiredService<IDatabaseInitializer>().InitializeAsync();
         Assert.AreEqual(DatabaseStatus.Ready, init.Status);
         await using var db = await restarted.GetRequiredService<IDbContextFactory<ArviDbContext>>().CreateDbContextAsync();
-        Assert.AreEqual(2, (await db.Database.GetAppliedMigrationsAsync()).Count());
+        Assert.AreEqual(3, (await db.Database.GetAppliedMigrationsAsync()).Count());
         Assert.IsEmpty(await db.Database.GetPendingMigrationsAsync());
         Console.WriteLine($"Existing database initialization: {init.Duration.TotalMilliseconds:F1} ms");
     }
@@ -385,6 +390,96 @@ public sealed class DatabaseFoundationTests
         using var command = connection.CreateCommand();
         command.CommandText = sql;
         return command.ExecuteScalar();
+    }
+
+    [TestMethod]
+    public async Task StageTwoDatabaseUpgradePreservesRowsAndCreatesVerifiedBackup()
+    {
+        using var profile = new DatabaseProfile();
+        var conversation = Guid.NewGuid();
+        var message = Guid.NewGuid();
+        var stamp = DateTime.UtcNow.Ticks;
+        await using (var old = new ArviDbContextFactory().CreateDbContext(["--database", profile.DatabaseFile]))
+        {
+            await old.GetService<IMigrator>().MigrateAsync("20261225155032_AddInitialDatabaseModules");
+            await old.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO Conversations VALUES ({conversation}, 'Legacy chat', {stamp}, {stamp}, {stamp}, 0, 1, 2)");
+            await old.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO Messages VALUES ({message}, {conversation}, 0, 'Legacy message', {stamp}, 1, 1)");
+            await old.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO UserSettings VALUES ('legacy.setting', 'preserved', {stamp})");
+        }
+
+        using var services = profile.BuildServices();
+        Assert.AreEqual(DatabaseStatus.Ready, (await services.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+        Assert.AreEqual("Legacy chat", (await services.GetRequiredService<IConversationRepository>().GetAsync(conversation))!.Title);
+        Assert.AreEqual("Legacy message", (await services.GetRequiredService<IMessageRepository>().GetAsync(message))!.Content);
+        Assert.AreEqual("preserved", await services.GetRequiredService<IUserSettingsRepository>().GetAsync("legacy.setting"));
+        var backup = (await services.GetRequiredService<IDatabaseBackupService>().ListAsync()).Single();
+        Assert.AreEqual(BackupKind.PreMigration, backup.Kind);
+        Assert.IsTrue(backup.Verified);
+        Assert.AreEqual("ok", (await services.GetRequiredService<IDatabaseHealthService>().CheckAsync(true)).Integrity);
+        Assert.AreEqual(5, (await services.GetRequiredService<IPromptTemplateRepository>().ListAsync()).Count);
+    }
+
+    [TestMethod]
+    public async Task PromptAndModelEditsPersistAndReferencedTemplatesAreProtected()
+    {
+        using var profile = new DatabaseProfile();
+        Guid custom;
+        using (var services = profile.BuildServices())
+        {
+            Assert.AreEqual(DatabaseStatus.Ready, (await services.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+            var prompts = services.GetRequiredService<IPromptTemplateRepository>();
+            var models = services.GetRequiredService<IModelConfigurationRepository>();
+            var builtIn = BuiltInPrompts.Default;
+            await prompts.SaveAsync(builtIn with { Content = "My customized default prompt." });
+            Assert.AreEqual(LLMErrorCode.TemplateInUse,
+                (await Assert.ThrowsExceptionAsync<LLMException>(() => prompts.DeleteAsync(builtIn.Id))).Code);
+
+            custom = (await prompts.SaveAsync(new(Guid.Empty, "Custom prompt", "Use plain text.", false))).Id;
+            await prompts.SetDefaultAsync(custom);
+            Assert.AreEqual(LLMErrorCode.TemplateInUse,
+                (await Assert.ThrowsExceptionAsync<LLMException>(() => prompts.DeleteAsync(custom))).Code);
+            await prompts.SetDefaultAsync(builtIn.Id);
+            var first = new ModelConfiguration { Model = "first:1b", DisplayName = "First", IsDefault = true, TemplateId = custom };
+            var second = new ModelConfiguration { Model = "second:1b", DisplayName = "Second", IsDefault = true };
+            await Task.WhenAll(models.SaveAsync(first), models.SaveAsync(second));
+            Assert.AreEqual(1, (await models.ListAsync()).Count(item => item.IsDefault));
+            var saved = (await models.FindAsync(first.Model))!;
+            var updated = await models.SaveAsync(saved with { Temperature = 0.4, IsDefault = true });
+            Assert.AreEqual(saved.Id, updated.Id);
+            Assert.AreEqual(saved.CreatedUtc, updated.CreatedUtc);
+            Assert.AreEqual(2, (await models.ListAsync()).Count);
+            Assert.AreEqual(LLMErrorCode.InvalidModelConfiguration,
+                (await Assert.ThrowsExceptionAsync<LLMException>(() => models.SaveAsync(saved with { MaxOutputTokens = 3000 }))).Code);
+            Assert.AreEqual(LLMErrorCode.TemplateInUse,
+                (await Assert.ThrowsExceptionAsync<LLMException>(() => prompts.DeleteAsync(custom))).Code);
+        }
+        using var restarted = profile.BuildServices();
+        Assert.AreEqual(DatabaseStatus.Ready, (await restarted.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+        var restoredPrompts = restarted.GetRequiredService<IPromptTemplateRepository>();
+        var restoredModels = restarted.GetRequiredService<IModelConfigurationRepository>();
+        Assert.AreEqual(6, (await restoredPrompts.ListAsync()).Count);
+        Assert.AreEqual("My customized default prompt.", (await restoredPrompts.GetDefaultAsync())!.Content);
+        var profileModel = (await restoredModels.GetDefaultAsync())!;
+        Assert.AreEqual("first:1b", profileModel.Model);
+        Assert.AreEqual(0.4, profileModel.Temperature);
+        Assert.AreEqual(custom, profileModel.TemplateId);
+        var factory = restarted.GetRequiredService<IDbContextFactory<ArviDbContext>>();
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            db.Add(profileModel with { Id = Guid.NewGuid(), IsDefault = false });
+            await Assert.ThrowsExceptionAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            db.Add(profileModel with { Id = Guid.NewGuid(), Model = "third:1b", IsDefault = true });
+            await Assert.ThrowsExceptionAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+        await restoredModels.SaveAsync(profileModel with { TemplateId = null });
+        await restoredPrompts.DeleteAsync(custom);
+        Assert.IsNull(await restoredPrompts.FindAsync(custom));
     }
 
     private sealed class DatabaseProfile : IApplicationPaths, IDisposable

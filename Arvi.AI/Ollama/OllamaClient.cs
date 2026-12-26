@@ -14,7 +14,7 @@ namespace Arvi.AI.Ollama;
 public sealed class OllamaClient(IHttpClientFactory factory, OllamaOptions options) : ILLMClient
 {
     internal const string ClientName = "Arvi.Ollama";
-    private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+    private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
     private readonly Uri _address = options.ValidatedAddress();
     private readonly SemaphoreSlim _generation = new(1);
     private const int MaxConversationChars = 24_000;
@@ -87,7 +87,7 @@ public sealed class OllamaClient(IHttpClientFactory factory, OllamaOptions optio
         try
         {
             await RequireLocalAsync(request.Model, token).ConfigureAwait(false);
-            var result = await RequestAsync<WireResult>(OllamaEndpoints.Chat, body, options.InferenceSeconds, token).ConfigureAwait(false);
+            var result = await RequestAsync<WireResult>(OllamaEndpoints.Chat, body, request.Options?.RequestTimeoutSeconds ?? options.InferenceSeconds, token).ConfigureAwait(false);
             if (!result.Done || string.IsNullOrWhiteSpace(result.Message?.Content))
                 throw new LLMException(LLMErrorCode.InvalidResponse);
             return new(result.Message.Content, Metrics(result), result.DoneReason);
@@ -104,7 +104,7 @@ public sealed class OllamaClient(IHttpClientFactory factory, OllamaOptions optio
             await RequireLocalAsync(request.Model, token).ConfigureAwait(false);
             using var client = factory.CreateClient(ClientName);
             using var total = CancellationTokenSource.CreateLinkedTokenSource(token);
-            total.CancelAfter(TimeSpan.FromSeconds(options.InferenceSeconds));
+            total.CancelAfter(TimeSpan.FromSeconds(request.Options?.RequestTimeoutSeconds ?? options.InferenceSeconds));
             using var first = CancellationTokenSource.CreateLinkedTokenSource(total.Token);
             first.CancelAfter(TimeSpan.FromSeconds(options.FirstContentSeconds));
             using var response = await ExecuteAsync(() => SendAsync(client, OllamaEndpoints.Chat, body, first.Token), token).ConfigureAwait(false);
@@ -147,8 +147,8 @@ public sealed class OllamaClient(IHttpClientFactory factory, OllamaOptions optio
             remaining -= message.Content.Length;
             messages.Add(new(message.Role.ToString().ToLowerInvariant(), message.Content));
         }
-        return new(request.Model, messages.ToArray(), stream, false, options.KeepAliveSeconds,
-            new(tuning.Temperature, tuning.ContextLength, tuning.MaxOutputTokens, tuning.Seed));
+        return new(request.Model, messages.ToArray(), stream, tuning.Reasoning, tuning.KeepAliveSeconds ?? options.KeepAliveSeconds,
+            new(tuning.Temperature, tuning.ContextLength, tuning.MaxOutputTokens, tuning.Seed, tuning.TopP, tuning.TopK, tuning.RepeatPenalty));
     }
 
     private async Task<LLMModelInfo> RequireLocalAsync(string model, CancellationToken token)
@@ -242,7 +242,7 @@ public sealed class OllamaClient(IHttpClientFactory factory, OllamaOptions optio
         string.IsNullOrWhiteSpace(entry.RemoteHost) && string.IsNullOrWhiteSpace(entry.RemoteModel);
     private static LLMModelInfo Map(WireModel entry, string name, bool? loaded) =>
         new(name, entry.Details?.Family, entry.Details?.ParameterSize, entry.Details?.QuantizationLevel,
-            entry.Size, entry.Digest, entry.ModifiedAt, loaded, entry.Capabilities);
+            entry.Size, entry.Digest, entry.ModifiedAt, loaded, entry.Capabilities, entry.ContextLength ?? entry.Details?.ContextLength);
     private static TimeSpan? Duration(long? ns) => ns is >= 0 ? TimeSpan.FromTicks(ns.Value / 100) : null;
     private static LLMInferenceMetrics Metrics(WireResult result) => new(result.PromptEvalCount, result.EvalCount,
         Duration(result.LoadDuration), Duration(result.PromptEvalDuration), Duration(result.EvalDuration), Duration(result.TotalDuration));

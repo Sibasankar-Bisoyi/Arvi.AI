@@ -135,23 +135,7 @@
             </Border>
         </DataTemplate>
 
-        <DataTemplate x:Key="RuntimeSection">
-            <Border Style="{StaticResource SettingsCardStyle}">
-                <StackPanel>
-                    <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Runtime status">
-                        <TextBlock Text="{Binding Diagnostics.RuntimeSummary, TargetNullValue='Refresh Diagnostics for current status.'}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap"/>
-                    </HeaderedContentControl>
-                    <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Model">
-                        <TextBlock Text="Choose an installed model in Chat." Style="{StaticResource SecondaryTextStyle}"/>
-                    </HeaderedContentControl>
-                    <HeaderedContentControl Style="{StaticResource SettingRowStyle}" Header="Current mode">
-                        <TextBlock Text="Local Ollama" Style="{StaticResource SecondaryTextStyle}"/>
-                    </HeaderedContentControl>
-                    <TextBlock Margin="0,9,0,0" Style="{StaticResource SecondaryTextStyle}"
-                               Text="Use Chat to refresh the connection, load a model, or unload it."/>
-                </StackPanel>
-            </Border>
-        </DataTemplate>
+        <DataTemplate x:Key="RuntimeSection"><local:InferenceSettingsView DataContext="{Binding InferenceSettings}"/></DataTemplate>
 
         <DataTemplate x:Key="PrivacySection">
             <Border Style="{StaticResource SettingsCardStyle}">

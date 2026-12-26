@@ -1,3 +1,4 @@
+using Arvi.Application.Services.Inference;
 using Arvi.AI.Health;
 using Arvi.Application.Abstractions.AI;
 using Arvi.Application.Exceptions;
@@ -49,7 +50,8 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
                          IChatClipboard clipboard, ILogger<ChatViewModel> logger, ISettingsService settings,
                          IConversationRepository? history = null, IMessageRepository? messages = null,
                          IUserSettingsRepository? preferencesStore = null, ChatPersistenceService? persistence = null, int pageSize = 50,
-                         LLMHealthService? runtime = null, ILLMClient? llm = null)
+                         LLMHealthService? runtime = null, IInferenceScheduler? scheduler = null,
+                         InferencePreferences? inferencePreferences = null)
     {
         _store = store;
         _pageSize = Math.Clamp(pageSize, 1, 200);
@@ -64,7 +66,9 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         _settings = settings;
         _dispatcher = Dispatcher.FromThread(Thread.CurrentThread);
         _runtime = runtime;
-        _llm = llm;
+        _scheduler = scheduler;
+        _inferencePreferences = inferencePreferences;
+        _preferencesReady = inferencePreferences is null;
         _selectedModel = runtime?.DefaultModel;
         if (runtime is not null)
         {
@@ -78,6 +82,11 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         _conversations = new ObservableCollection<ConversationItem>(
             history is null ? store.GetConversations().Select(conversation => new ConversationItem(conversation)) : []);
         Conversations = new ReadOnlyObservableCollection<ConversationItem>(_conversations);
+        if (_inferencePreferences is not null)
+        {
+            _inferencePreferences.DefaultChanged += ApplySavedDefault;
+            _ = RestoreInferencePreferencesAsync();
+        }
     }
 
     public ReadOnlyObservableCollection<ConversationItem> Conversations { get; }
@@ -91,7 +100,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
     public string ConversationTitle => SelectedConversation?.Title ?? Conversation.DefaultTitle;
     public bool HasMessages => Messages.Count > 0;
     public bool IsGenerating => SelectedConversation?.Generation is not null;
-    public bool CanSend => !_disposed && !_creating && !IsGenerating && !_localBusy && !_modelBusy && SelectedModelAvailable && !string.IsNullOrWhiteSpace(MessageInput);
+    public bool CanSend => !_disposed && !_creating && !IsGenerating && !_localBusy && !_modelBusy && _preferencesReady && SelectedModelAvailable && !string.IsNullOrWhiteSpace(MessageInput);
     public string? ErrorMessage => SelectedConversation is { } row ? row.Error : _unassignedError;
     public bool EnterToSend => _preferences.EnterToSend;
     public bool ShowTimestamps => _preferences.ShowTimestamps;
@@ -519,7 +528,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         if (ReferenceEquals(row, SelectedConversation))
             OnPropertyChanged(nameof(HasMessages));
 
-        return await _persistence.ReadResponseContextAsync(row.Id, _pageSize, token);
+        return await _persistence.ReadResponseContextAsync(row.Id, Math.Min(_pageSize, 48), token);
     }
 
     private static CancellationTokenSource? CancelResponse(ConversationItem row)
@@ -547,6 +556,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         OnPropertyChanged(nameof(IsGenerating));
         OnPropertyChanged(nameof(CanStop));
         OnPropertyChanged(nameof(StreamingPreview));
+        OnPropertyChanged(nameof(GenerationStatus));
         StopResponseCommand.NotifyCanExecuteChanged();
         UpdateSendAvailability();
     }
@@ -565,6 +575,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         _disposed = true;
         _settings.SettingsChanged -= SettingsChanged;
         if (_runtime is not null) _runtime.Changed -= RuntimeChanged;
+        if (_inferencePreferences is not null) _inferencePreferences.DefaultChanged -= ApplySavedDefault;
         _lifetime.Cancel();
         foreach (var row in _conversations)
             CancelResponse(row);

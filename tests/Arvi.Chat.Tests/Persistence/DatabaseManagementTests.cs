@@ -215,7 +215,7 @@ public sealed class DatabaseManagementTests
         query.CommandText = "SELECT count(*) FROM __EFMigrationsHistory";
         Assert.AreEqual(1L, query.ExecuteScalar());
         var health = await services.GetRequiredService<IDatabaseHealthService>().CheckAsync();
-        Assert.AreEqual(1, health.PendingMigrations.Length);
+        Assert.AreEqual(2, health.PendingMigrations.Length);
     }
 
     [TestMethod]

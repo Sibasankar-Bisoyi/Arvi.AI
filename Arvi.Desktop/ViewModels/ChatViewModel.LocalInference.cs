@@ -1,3 +1,6 @@
+using Arvi.Application.Contracts.Inference;
+using Arvi.Application.Services;
+using Arvi.Application.Services.Inference;
 using System.Diagnostics;
 using System.Text;
 using Arvi.AI.Health;
@@ -14,7 +17,35 @@ namespace Arvi.Desktop.ViewModels;
 public sealed partial class ChatViewModel
 {
     private readonly LLMHealthService? _runtime;
-    private readonly ILLMClient? _llm;
+    private readonly IInferenceScheduler? _scheduler;
+    private readonly InferencePreferences? _inferencePreferences;
+    private bool _preferencesReady;
+    private InferenceHandle? _scheduledRequest;
+
+    public string GenerationStatus => _scheduledRequest?.Status == InferenceRequestStatus.Waiting
+        ? "Waiting in the inference queue..." : "Generating response...";
+
+    private async Task RestoreInferencePreferencesAsync()
+    {
+        if (_inferencePreferences is null) return;
+        try
+        {
+            await _inferencePreferences.RestoreQueueAsync(_lifetime.Token);
+            ApplySavedDefault(await _inferencePreferences.DefaultModelAsync(_lifetime.Token));
+            _preferencesReady = true;
+        }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (Exception) { _modelOperationStatus = new LLMException(LLMErrorCode.ConfigurationPersistenceFailed).Message; }
+        if (!_disposed) UpdateRuntimeState();
+    }
+
+    private void ApplySavedDefault(string model)
+    {
+        if (_disposed) return;
+        _selectedModel = model;
+        OnPropertyChanged(nameof(SelectedModel));
+        UpdateRuntimeState();
+    }
     private string? _selectedModel;
     private bool _localBusy;
     private bool _modelBusy;
@@ -37,7 +68,7 @@ public sealed partial class ChatViewModel
     }
 
     public bool CanChangeModel => !_localBusy && !_modelBusy;
-    public bool CanManageModel => !_disposed && CanChangeModel && SelectedModelAvailable && _llm is not null;
+    public bool CanManageModel => !_disposed && CanChangeModel && SelectedModelAvailable && _scheduler is not null;
     public bool CanStop => _responses is IStreamingChatResponseService
         ? _activeConversation?.Generation is { IsCancellationRequested: false }
         : IsGenerating;
@@ -93,7 +124,11 @@ public sealed partial class ChatViewModel
     {
         if (_runtime is null || _disposed) return;
         _modelOperationStatus = null;
-        try { await _runtime.RefreshAsync(); }
+        try
+        {
+            if (!_preferencesReady) await RestoreInferencePreferencesAsync();
+            await _runtime.RefreshAsync();
+        }
         catch (OperationCanceledException) { }
         if (!_disposed) RuntimeChanged(_runtime.Snapshot);
     }
@@ -106,14 +141,13 @@ public sealed partial class ChatViewModel
 
     private async Task ManageModelAsync(bool load)
     {
-        if (!CanManageModel || _llm is null || _selectedModel is not { } model) return;
+        if (!CanManageModel || _scheduler is null || _selectedModel is not { } model) return;
         _modelBusy = true;
         _modelOperationStatus = load ? "Loading model�" : "Unloading model�";
         UpdateRuntimeState();
         try
         {
-            if (load) await _llm.LoadAsync(model, _lifetime.Token);
-            else await _llm.UnloadAsync(model, _lifetime.Token);
+            await _scheduler.ChangeResidencyAsync(model, load, _lifetime.Token);
             await RefreshRuntimeAsync();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
@@ -133,29 +167,56 @@ public sealed partial class ChatViewModel
         var answer = new StringBuilder();
         var lastRender = Stopwatch.GetTimestamp();
         var finished = false;
-        await foreach (var chunk in streaming.StreamAsync(context, model, token).WithCancellation(token))
+        IAsyncEnumerable<LLMStreamChunk> chunks;
+        if (streaming is ChatResponseService managed)
         {
-            if (answer.Length + chunk.Content.Length > 120_000)
-                throw new LLMException(LLMErrorCode.InvalidResponse);
-            answer.Append(chunk.Content);
-            if (answer.Length > 0 && (row.StreamingPreview is null || chunk.Done ||
-                Stopwatch.GetElapsedTime(lastRender) >= TimeSpan.FromMilliseconds(60)))
+            var (handle, budget) = await managed.SubmitAsync(context, model, token);
+            _scheduledRequest = handle;
+            OnPropertyChanged(nameof(GenerationStatus));
+            _ = ObserveStartAsync(handle);
+            chunks = ChatResponseService.ReadCompletedStreamAsync(handle, token);
+            _logger.LogInformation(146, "Context budget {EstimatedPromptTokens} {ContextLength} {IncludedTurns}",
+                budget.EstimatedPrompt, budget.ContextLength, budget.IncludedTurns);
+        }
+        else chunks = streaming.StreamAsync(context, model, token);
+
+        try
+        {
+            await foreach (var chunk in chunks.WithCancellation(token))
             {
-                row.StreamingPreview = answer.ToString();
-                if (ReferenceEquals(row, SelectedConversation)) OnPropertyChanged(nameof(StreamingPreview));
-                lastRender = Stopwatch.GetTimestamp();
+                if (answer.Length + chunk.Content.Length > 120_000)
+                    throw new LLMException(LLMErrorCode.InvalidResponse);
+                answer.Append(chunk.Content);
+                if (answer.Length > 0 && (row.StreamingPreview is null || chunk.Done ||
+                    Stopwatch.GetElapsedTime(lastRender) >= TimeSpan.FromMilliseconds(60)))
+                {
+                    row.StreamingPreview = answer.ToString();
+                    if (ReferenceEquals(row, SelectedConversation)) OnPropertyChanged(nameof(StreamingPreview));
+                    lastRender = Stopwatch.GetTimestamp();
+                }
+                if (!chunk.Done) continue;
+                finished = true;
+                _logger.LogInformation(145,
+                    "Local inference metrics {PromptTokens} {GeneratedTokens} {LoadMs} {PromptMs} {GenerationMs} {DurationMs} {StateCode}",
+                    chunk.Metrics?.PromptTokens, chunk.Metrics?.GeneratedTokens,
+                    (long?)chunk.Metrics?.Load?.TotalMilliseconds, (long?)chunk.Metrics?.Prompt?.TotalMilliseconds,
+                    (long?)chunk.Metrics?.Generation?.TotalMilliseconds, (long?)chunk.Metrics?.Total?.TotalMilliseconds,
+                    chunk.FinishReason == "length" ? 1 : 0);
+                break;
             }
-            if (!chunk.Done) continue;
-            finished = true;
-            _logger.LogInformation(145,
-                "Local inference metrics {PromptTokens} {GeneratedTokens} {LoadMs} {PromptMs} {GenerationMs} {DurationMs} {StateCode}",
-                chunk.Metrics?.PromptTokens, chunk.Metrics?.GeneratedTokens,
-                (long?)chunk.Metrics?.Load?.TotalMilliseconds, (long?)chunk.Metrics?.Prompt?.TotalMilliseconds,
-                (long?)chunk.Metrics?.Generation?.TotalMilliseconds, (long?)chunk.Metrics?.Total?.TotalMilliseconds,
-                chunk.FinishReason == "length" ? 1 : 0);
-            break;
+        }
+        finally
+        {
+            _scheduledRequest = null;
+            OnPropertyChanged(nameof(GenerationStatus));
         }
         return finished && !string.IsNullOrWhiteSpace(answer.ToString()) ? answer.ToString() :
             throw new LLMException(LLMErrorCode.StreamInterrupted);
+    }
+
+    private async Task ObserveStartAsync(InferenceHandle handle)
+    {
+        await handle.Started;
+        if (ReferenceEquals(handle, _scheduledRequest)) OnPropertyChanged(nameof(GenerationStatus));
     }
 }
