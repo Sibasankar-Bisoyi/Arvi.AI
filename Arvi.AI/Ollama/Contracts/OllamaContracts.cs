@@ -9,6 +9,7 @@ internal sealed record WireVersion(string? Version);
 internal sealed record WireModels(WireModel[]? Models);
 internal sealed record WireDetails(string? Format, string? Family, string? ParameterSize, string? QuantizationLevel, int? ContextLength);
 internal sealed record WireModel(string? Name, long? Size, string? Digest, DateTimeOffset? ModifiedAt,
-    WireDetails? Details, string[]? Capabilities, string? RemoteHost, string? RemoteModel, int? ContextLength);
+    WireDetails? Details, string[]? Capabilities, string? RemoteHost, string? RemoteModel, int? ContextLength,
+    Dictionary<string, System.Text.Json.JsonElement>? ModelInfo);
 internal sealed record WireResult(WireMessage? Message, bool Done, string? DoneReason, string? Error,
     int? PromptEvalCount, int? EvalCount, long? LoadDuration, long? PromptEvalDuration, long? EvalDuration, long? TotalDuration);

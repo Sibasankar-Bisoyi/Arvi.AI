@@ -47,12 +47,15 @@ public sealed class ChatResponseService(ILLMClient client, IInferenceScheduler s
 
         var (configuration, prompt) = profile;
         var capabilities = knownModel(model);
+        if (capabilities?.ContextLength is not > 0)
+            capabilities = await client.GetModelAsync(model, token).ConfigureAwait(false);
         var options = new LLMGenerationOptions(configuration.Temperature, configuration.ContextLength,
             configuration.MaxOutputTokens, TopP: configuration.TopP, TopK: configuration.TopK,
             RepeatPenalty: configuration.RepeatPenalty, KeepAliveSeconds: configuration.KeepAliveSeconds,
             Reasoning: configuration.Reasoning && capabilities?.Capabilities?.Contains("thinking") == true,
             RequestTimeoutSeconds: configuration.TimeoutSeconds);
-        var built = context.Build(conversation, prompt.Content, options, capabilities?.ContextLength);
+        var modelContext = capabilities?.ContextLength;
+        var built = context.Build(conversation, prompt.Content, options, modelContext is > 0 ? modelContext : null);
         var request = new LLMRequest(model, built.Messages, options with { ContextLength = built.Budget.ContextLength });
         return (scheduler.Submit(new(request, configuration.TimeoutSeconds, conversation.Id), token), built.Budget);
     }

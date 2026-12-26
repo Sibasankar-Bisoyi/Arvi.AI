@@ -100,6 +100,8 @@ public sealed class ChatPersistenceService(IConversationRepository conversations
                             }
                             if (!chunk.Done) continue;
                             completedChunk?.Invoke(chunk);
+                            if (chunk.FinishReason == "length")
+                                throw new LLMException(LLMErrorCode.StreamInterrupted);
                             completed = true;
                             break;
                         }

@@ -26,7 +26,7 @@ public sealed class OllamaClientTests
         {
             "/api/version" => """{"version":"0.40.26"}""",
             "/api/ps" => Tags,
-            "/api/show" => """{"details":{"format":"gguf"},"capabilities":["completion"]}""",
+            "/api/show" => """{"details":{"format":"gguf"},"capabilities":["completion"],"model_info":{"general.architecture":"qwen2","qwen2.context_length":32768}}""",
             _ => Tags
         }));
         Assert.AreEqual(new LLMHealthStatus(true, "0.40.26"), await client.CheckHealthAsync(default));
@@ -34,7 +34,9 @@ public sealed class OllamaClientTests
         Assert.AreEqual("Q4_K_M", model.Quantization);
         Assert.AreEqual("test", model.Digest);
         Assert.AreEqual(true, (await client.GetLoadedModelsAsync(default)).Single().Loaded);
-        Assert.AreEqual("completion", (await client.GetModelAsync(Model, default)).Capabilities!.Single());
+        var details = await client.GetModelAsync(Model, default);
+        Assert.AreEqual("completion", details.Capabilities!.Single());
+        Assert.AreEqual(32768, details.ContextLength);
         Assert.IsEmpty(await Make((_, _) => Reply("""{"models":[]}""")).GetInstalledModelsAsync(default));
     }
 

@@ -3,6 +3,7 @@ using Arvi.Infrastructure.Persistence.Restore;
 using System.Data.Common;
 using System.Diagnostics;
 using Arvi.Application.Interfaces;
+using Arvi.Domain.Enums;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -163,6 +164,10 @@ internal sealed class DatabaseInitializer(DatabasePathProvider paths, DatabaseOp
                 Scalar(connection, "PRAGMA busy_timeout;") is not long timeout || timeout != options.CommandTimeoutSeconds * 1000L)
                 throw new InvalidOperationException("The effective SQLite settings do not match the database policy.");
             DatabaseFiles.Inspect(path, known);
+            // No request survives application startup. Keep any legacy partial text retryable.
+            await db.Messages.Where(message => message.Role == MessageRole.Assistant && message.Status == MessageStatus.Pending)
+                .ExecuteUpdateAsync(update => update.SetProperty(message => message.Status, MessageStatus.Failed),
+                    cancellationToken).ConfigureAwait(false);
             File.Delete(migrationJournal);
         }
         catch

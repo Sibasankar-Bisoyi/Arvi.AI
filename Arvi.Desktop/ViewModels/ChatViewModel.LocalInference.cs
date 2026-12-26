@@ -319,7 +319,7 @@ public sealed partial class ChatViewModel
                     lastRender = Stopwatch.GetTimestamp();
                 }
                 if (!chunk.Done) continue;
-                finished = true;
+                finished = chunk.FinishReason != "length";
                 _logger.LogInformation(145,
                     "Local inference metrics {PromptTokens} {GeneratedTokens} {LoadMs} {PromptMs} {GenerationMs} {DurationMs} {StateCode}",
                     chunk.Metrics?.PromptTokens, chunk.Metrics?.GeneratedTokens,

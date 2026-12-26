@@ -27,7 +27,7 @@ public sealed class ContextManagerTests
             Msg(MessageRole.User, "failed"), Msg(MessageRole.Assistant, "discard", MessageStatus.Failed),
             Msg(MessageRole.User, "recent"), Msg(MessageRole.Assistant, "answer"), current);
         var result = _manager.Build(history, "system", new(ContextLength: 512, MaxOutputTokens: 128));
-        CollectionAssert.AreEqual(new[] { "system", "recent", "answer", "now" },
+        CollectionAssert.AreEqual(new[] { "system", "failed", "recent", "answer", "now" },
             result.Messages.Select(message => message.Content).ToArray());
         Assert.AreEqual(7, history.Messages.Length);
         Assert.AreEqual(1, result.Budget.IncludedTurns);
@@ -55,6 +55,21 @@ public sealed class ContextManagerTests
         var error = Assert.ThrowsException<LLMException>(() =>
             _manager.Build(History(Msg(MessageRole.User, "past"), foreign, Msg(MessageRole.User, "current")), "system", new()));
         Assert.AreEqual(LLMErrorCode.InvalidRequest, error.Code);
+    }
+
+    [TestMethod]
+    public void InterruptedRepliesAreExcludedWhileTheirQuestionsRemain()
+    {
+        var history = History(Msg(MessageRole.Assistant, "orphan"),
+            Msg(MessageRole.User, "cancelled question"), Msg(MessageRole.Assistant, "cancelled text", MessageStatus.Cancelled),
+            Msg(MessageRole.User, "failed question"), Msg(MessageRole.Assistant, "failed text", MessageStatus.Failed),
+            Msg(MessageRole.User, "pending question"), Msg(MessageRole.Assistant, "pending text", MessageStatus.Pending),
+            Msg(MessageRole.User, "current"));
+        var result = _manager.Build(history, "system", new());
+        CollectionAssert.AreEqual(new[] { "system", "cancelled question", "failed question", "pending question", "current" },
+            result.Messages.Select(message => message.Content).ToArray());
+        Assert.AreEqual(0, result.Budget.IncludedTurns);
+        Assert.AreEqual(8, history.Messages.Length);
     }
 
     [TestMethod]

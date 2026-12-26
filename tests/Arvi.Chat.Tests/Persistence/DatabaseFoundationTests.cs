@@ -7,6 +7,7 @@ using Arvi.Application.Abstractions.Persistence;
 using Arvi.Application.Contracts.AI;
 using Arvi.Application.Exceptions;
 using Arvi.Application.Services.Prompts;
+using Arvi.Application.Services.Context;
 using Arvi.Domain.Entities;
 using Arvi.Domain.Enums;
 using Arvi.Application.Models.Settings;
@@ -491,6 +492,7 @@ public sealed class DatabaseFoundationTests
     [DataRow("success", MessageStatus.Completed, "part remainder")]
     [DataRow("cancel", MessageStatus.Cancelled, "part")]
     [DataRow("failure", MessageStatus.Failed, "part")]
+    [DataRow("length", MessageStatus.Failed, "part remainder")]
     public async Task ChatTurnOwnsPersistenceAndRejectsDuplicateRequests(string outcome, MessageStatus status, string expected)
     {
         using var profile = new DatabaseProfile();
@@ -536,7 +538,8 @@ public sealed class DatabaseFoundationTests
         var selected = await conversations.CreateAsync();
         var other = await conversations.CreateAsync();
         var user = (await messages.AddAsync(new(Guid.NewGuid(), selected.Id, MessageRole.User, "Repeat", DateTimeOffset.UtcNow)))!;
-        var reply = (await messages.AddAsync(new(Guid.NewGuid(), selected.Id, MessageRole.Assistant, "Earlier reply", DateTimeOffset.UtcNow)))!;
+        var reply = (await messages.AddAsync(new(Guid.NewGuid(), selected.Id, MessageRole.Assistant,
+            new string('x', 300), DateTimeOffset.UtcNow)))!;
         await messages.AddAsync(new(Guid.NewGuid(), other.Id, MessageRole.User, "Private elsewhere", DateTimeOffset.UtcNow));
 
         var runtime = new LifecycleStream("success");
@@ -552,6 +555,44 @@ public sealed class DatabaseFoundationTests
             runtime.Context.Messages.Select(m => m.Role).ToArray());
         Assert.AreEqual(1, await messages.CountAsync(other.Id));
         Assert.AreEqual(4, await messages.CountAsync(selected.Id));
+
+        var retry = new LifecycleStream("success");
+        retry.Release.TrySetResult();
+        var regenerated = await turn.RunTurnAsync(Guid.NewGuid(), selected.Id, "", 48, retry, "test",
+            _ => { }, _ => { }, null, default, replacement: result.SavedReply);
+        Assert.IsNotNull(regenerated.SavedReply);
+        var contextBuilder = new ContextManager(new Utf8TokenEstimator());
+        var options = new LLMGenerationOptions(ContextLength: 512, MaxOutputTokens: 128);
+        var sendBudget = contextBuilder.Build(runtime.Context, "system", options);
+        var retryBudget = contextBuilder.Build(retry.Context!, "system", options);
+        Assert.AreEqual(sendBudget.Budget, retryBudget.Budget);
+        CollectionAssert.AreEqual(sendBudget.Messages.ToArray(), retryBudget.Messages.ToArray());
+        CollectionAssert.AreEqual(new[] { "system", "Repeat" }, sendBudget.Messages.Select(message => message.Content).ToArray());
+        Assert.AreEqual(reply, await messages.GetAsync(reply.Id));
+        Assert.AreEqual(4, await messages.CountAsync(selected.Id));
+    }
+
+    [TestMethod]
+    public async Task StartupMakesStaleAssistantPartialRetryableWithoutDeletingText()
+    {
+        using var profile = new DatabaseProfile();
+        ChatMessage partial;
+        using (var services = profile.BuildServices())
+        {
+            Assert.AreEqual(DatabaseStatus.Ready, (await services.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+            var chat = await services.GetRequiredService<IConversationRepository>().CreateAsync();
+            var messages = services.GetRequiredService<IMessageRepository>();
+            await messages.AddAsync(new(Guid.NewGuid(), chat.Id, MessageRole.User, "Question", DateTimeOffset.UtcNow));
+            partial = (await messages.AddAsync(new ChatMessage(Guid.NewGuid(), chat.Id, MessageRole.Assistant,
+                "Interrupted text", DateTimeOffset.UtcNow) { Status = MessageStatus.Pending }))!;
+        }
+
+        using var restarted = profile.BuildServices();
+        Assert.AreEqual(DatabaseStatus.Ready, (await restarted.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+        var restored = await restarted.GetRequiredService<IMessageRepository>().ListAsync(partial.ConversationId, null, 48);
+        Assert.AreEqual(2, restored.Count);
+        Assert.AreEqual("Question", restored[0].Content);
+        Assert.AreEqual(partial with { Status = MessageStatus.Failed }, restored[1]);
     }
 
     [TestMethod]
@@ -634,6 +675,7 @@ public sealed class DatabaseFoundationTests
     [DataRow("success")]
     [DataRow("cancel")]
     [DataRow("failure")]
+    [DataRow("length")]
     [DataRow("write failure")]
     public async Task RegenerationKeepsOriginalUntilReplacementCommits(string outcome)
     {
@@ -742,7 +784,7 @@ public sealed class DatabaseFoundationTests
                 yield return new("part", null, false, null, null);
                 await Release.Task.WaitAsync(token);
                 if (outcome == "failure") throw new InvalidOperationException("Test runtime failed.");
-                yield return new(" remainder", null, true, null, "stop");
+                yield return new(" remainder", null, true, null, outcome == "length" ? "length" : "stop");
             }
             finally
             {

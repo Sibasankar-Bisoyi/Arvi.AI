@@ -54,12 +54,19 @@ public sealed class OllamaClient(IHttpClientFactory factory, OllamaOptions optio
             options.DiscoverySeconds, token).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(details.RemoteHost) || !string.IsNullOrWhiteSpace(details.RemoteModel))
             throw new LLMException(LLMErrorCode.ModelNotFound);
+        var contextLength = details.ContextLength ?? details.Details?.ContextLength;
+        if (contextLength is not > 0 && details.ModelInfo is { } metadata &&
+            metadata.TryGetValue("general.architecture", out var architecture) && architecture.ValueKind == JsonValueKind.String &&
+            metadata.TryGetValue(architecture.GetString() + ".context_length", out var length) &&
+            length.ValueKind == JsonValueKind.Number && length.TryGetInt32(out var advertised) && advertised > 0)
+            contextLength = advertised;
         return entry with
         {
             Family = details.Details?.Family ?? entry.Family,
             Parameters = details.Details?.ParameterSize ?? entry.Parameters,
             Quantization = details.Details?.QuantizationLevel ?? entry.Quantization,
-            Capabilities = details.Capabilities ?? entry.Capabilities
+            Capabilities = details.Capabilities ?? entry.Capabilities,
+            ContextLength = contextLength is > 0 ? contextLength : entry.ContextLength
         };
     }
 
