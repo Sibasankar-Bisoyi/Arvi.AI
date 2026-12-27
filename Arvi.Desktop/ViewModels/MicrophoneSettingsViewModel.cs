@@ -1,5 +1,6 @@
 using System.Windows.Threading;
 using Arvi.Application.Abstractions.Audio;
+using Arvi.Application.Interfaces;
 using Arvi.Application.Models.Settings;
 using Arvi.Application.Services;
 using Arvi.Application.Services.Voice;
@@ -38,7 +39,8 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
     public MicrophoneSettingsViewModel(IAudioDeviceService devices, IMicrophoneCaptureService capture, MicrophonePreferenceStore store,
         IVoiceDetectionModels? voiceModels = null, VoiceDetectionSession? voiceSession = null,
         VoicePreferenceStore? voiceStore = null, ISpeechToTextService? speechToText = null,
-        ITextToSpeechService? synthesis = null, IAudioPlaybackService? playback = null, SpeechOutputPreferenceStore? speechStore = null)
+        ITextToSpeechService? synthesis = null, IAudioPlaybackService? playback = null, SpeechOutputPreferenceStore? speechStore = null,
+        ISpeakerVerificationService? speaker = null, IUserSettingsRepository? speakerSettings = null)
     {
         _devices = devices;
         _capture = capture;
@@ -50,6 +52,8 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         _synthesis = synthesis;
         _playback = playback;
         _speechStore = speechStore;
+        _speaker = speaker;
+        _speakerSettings = speakerSettings;
         _meter.Tick += (_, _) => UpdateCaptureStatus();
     }
 
@@ -99,6 +103,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
             await RefreshDevicesAsync();
             await LoadVoiceAsync(token);
             await LoadSpeechOutputAsync(token);
+            await LoadSpeakerAsync(token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception) { if (!token.IsCancellationRequested) Notice = "Microphone preferences could not be loaded."; }
@@ -119,6 +124,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         _meter.Stop();
         await StopVoiceAsync();
         await StopSpeechOutputAsync();
+        await StopSpeakerAsync();
         await _capture.StopAsync();
         UpdateCaptureStatus();
     }
@@ -134,6 +140,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         try
         {
             await StopVoiceAsync();
+            await StopSpeakerAsync();
             await _capture.ConfigureAsync(value, token);
             await _store.SaveAsync(value, token);
             if (!token.IsCancellationRequested)
@@ -161,7 +168,12 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
     private void DevicesChanged(object? sender, EventArgs args)
     {
         if (!_dispatcher.HasShutdownStarted)
-            _ = _dispatcher.InvokeAsync(() => { if (_visibility is not null) _ = RefreshDevicesAsync(); });
+            _ = _dispatcher.InvokeAsync(() =>
+            {
+                if (_visibility is null) return;
+                _speakerStop?.Cancel();
+                _ = RefreshDevicesAsync();
+            });
     }
 
     [RelayCommand]
@@ -216,7 +228,8 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         }
     }
 
-    private bool CanTest() => _speechStop is null && !VoiceRunning && (TestRunning || (CanEdit && _canPersist && AccessEnabled && !Muted && SelectedDevice is { Available: true }));
+    private bool CanTest() => _speakerStop is null && _speechStop is null && !VoiceRunning &&
+        (TestRunning || (CanEdit && _canPersist && AccessEnabled && !Muted && SelectedDevice is { Available: true }));
 
     [RelayCommand(CanExecute = nameof(CanTest), AllowConcurrentExecutions = true)]
     private async Task ToggleTestAsync()
@@ -282,5 +295,8 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         TestVoiceCommand.NotifyCanExecuteChanged();
         StopSpeechOutputCommand.NotifyCanExecuteChanged();
         SaveSpeechOutputCommand.NotifyCanExecuteChanged();
+        EnrollSpeakerCommand.NotifyCanExecuteChanged();
+        TestSpeakerCommand.NotifyCanExecuteChanged();
+        StopSpeakerCommand.NotifyCanExecuteChanged();
     }
 }

@@ -84,7 +84,7 @@ public sealed partial class MicrophoneSettingsViewModel
     }
 
     private bool CanTestVoice() => CanConfigureSpeech && _speechReady && SpeechEnabled && !TestRunning &&
-        !VoiceRunning && !string.IsNullOrWhiteSpace(SpeechText) && _playback is not null;
+        !VoiceRunning && _speakerStop is null && !string.IsNullOrWhiteSpace(SpeechText) && _playback is not null;
 
     [RelayCommand(CanExecute = nameof(CanTestVoice))]
     private async Task TestVoiceAsync()
