@@ -185,6 +185,7 @@ public sealed partial class ChatViewModel
             VoiceAssistantState.Verifying => AIOrbState.Verifying,
             VoiceAssistantState.Transcribing => AIOrbState.Transcribing,
             VoiceAssistantState.Generating => AIOrbState.Thinking,
+            VoiceAssistantState.Synthesizing => AIOrbState.Thinking,
             VoiceAssistantState.Speaking => AIOrbState.Speaking,
             VoiceAssistantState.Cancelling => AIOrbState.Stopping,
             VoiceAssistantState.Error => AIOrbState.Error,

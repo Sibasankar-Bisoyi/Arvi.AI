@@ -10,6 +10,28 @@ namespace Arvi.Desktop.ViewModels;
 public sealed partial class MicrophoneSettingsViewModel
 {
     private readonly IVoiceDetectionModels? _voiceModels;
+    private readonly Arvi.AI.Voice.VoiceModelDiagnostics? _modelDiagnostics;
+    [ObservableProperty] private IReadOnlyList<string> _modelReadiness = [];
+
+    [RelayCommand]
+    private async Task CheckLocalVoiceModelsAsync()
+    {
+        if (_visibility is not { } lifetime || _modelDiagnostics is null || VoiceDiagnosticsBusy ||
+            _productionVoice?.Running == true) return;
+        var token = lifetime.Token;
+        ModelReadiness = ["Checking local models and Sherpa-ONNX…"];
+        try
+        {
+            var result = await _modelDiagnostics.CheckAsync(token);
+            token.ThrowIfCancellationRequested();
+            ModelReadiness = result;
+            await RefreshVoiceModelsAsync();
+            await CheckSpeechModelAsync();
+            await RefreshSpeakerAsync();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception) { if (!token.IsCancellationRequested) ModelReadiness = ["Model diagnostics failed. Check access to the Windows application data directory."]; }
+    }
     private readonly VoiceDetectionSession? _voiceSession;
     private readonly VoicePreferenceStore? _voiceStore;
     private readonly ISpeechToTextService? _speechToText;

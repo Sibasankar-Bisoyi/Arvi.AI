@@ -39,6 +39,9 @@ public sealed class SpeechTextBuffer
         _pending.Append(_line);
         _line.Clear();
         foreach (var segment in Drain(false)) yield return segment;
+        // Keep unfinished text raw so a later chunk can complete a URL or Markdown construct.
+        _line.Append(_pending);
+        _pending.Clear();
     }
 
     private void FlushLine()
@@ -71,7 +74,7 @@ public sealed class SpeechTextBuffer
             {
                 if (text[i] is not ('.' or '?' or '!')) continue;
                 var next = i + 1;
-                while (next < text.Length && text[next] is '.' or '?' or '!' or '"' or '”' or '\'') next++;
+                while (next < limit && text[next] is '.' or '?' or '!' or '"' or '”' or '\'') next++;
                 if (next == text.Length && !flush || next < text.Length && !char.IsWhiteSpace(text[next])) continue;
                 if (text[i] == '.' && Regex.IsMatch(text[..(i + 1)], @"(?i)\b(?:mr|mrs|ms|dr|prof|vs|e\.g|i\.e|[a-z])\.$"))
                     continue;

@@ -335,6 +335,142 @@ public sealed class VoiceModelIntegrationTests
             Enumerable.Range(0, passes).SelectMany(_ => new[] { "First answer.", "Second answer." }).ToArray(), speech.Spoken);
     }
 
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task EnabledSpeakerFilterDoesNotTranscribeUnavailableOrFaultedProfile(bool profileAvailable)
+    {
+        var settings = new PipelineSettings();
+        await new MicrophonePreferenceStore(settings).SaveAsync(new(Enabled: true));
+        await settings.UpsertAsync(new Dictionary<string, string> { ["audio.speaker-verification.enabled"] = "true" });
+        var capture = new FixtureCapture(null);
+        var speech = new PipelineSpeech(capture, profileReady: profileAvailable, speakerFault: true);
+        var service = BuildPipeline(settings, capture, new PipelineModels(), speech, speech, speech);
+        var submits = 0;
+        var observed = new List<VoiceAssistantState>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await service.RunAsync(new(true), _ => Task.CompletedTask, (_, _, _) =>
+        {
+            submits++;
+            return Task.FromResult(true);
+        }, update =>
+        {
+            observed.Add(update.State);
+            if (update.State == VoiceAssistantState.Cooldown) service.RequestStop();
+        }, timeout.Token);
+        Assert.AreEqual(0, submits);
+        Assert.AreEqual(0, speech.Transcriptions);
+        Assert.AreEqual(profileAvailable ? 1 : 0, speech.Verifications);
+        Assert.IsTrue(observed.Contains(profileAvailable ? VoiceAssistantState.Cooldown : VoiceAssistantState.Error));
+    }
+
+    [TestMethod]
+    public async Task UnrelatedEndpointNotificationDoesNotCancelStartup()
+    {
+        var settings = new PipelineSettings();
+        await new MicrophonePreferenceStore(settings).SaveAsync(new(Enabled: true, EndpointId: "fixture"));
+        var capture = new FixtureCapture(null);
+        var speech = new PipelineSpeech(capture);
+        var devices = new PipelineDevice();
+        var service = BuildPipeline(settings, capture, new PipelineModels(), speech, speech, speech, devices);
+        var waiting = false;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await service.RunAsync(new(true), _ =>
+        {
+            devices.Notify();
+            return Task.CompletedTask;
+        }, (_, _, _) => throw new AssertFailedException("The session should stop before submission."), update =>
+        {
+            if (update.State != VoiceAssistantState.Waiting) return;
+            waiting = true;
+            service.RequestStop();
+        }, timeout.Token);
+        Assert.IsTrue(waiting, "An unrelated refresh should not prevent the selected endpoint from arming.");
+    }
+
+    [DataTestMethod]
+    [DataRow(null, false)]
+    [DataRow("fixture", true)]
+    public async Task DefaultChangeOnlyPreventsRearmForDefaultSelection(string? selected, bool expectedWaiting)
+    {
+        var settings = new PipelineSettings();
+        await new MicrophonePreferenceStore(settings).SaveAsync(new(Enabled: true, EndpointId: selected));
+        var capture = new FixtureCapture(null);
+        var speech = new PipelineSpeech(capture);
+        var devices = new PipelineDevice();
+        var service = BuildPipeline(settings, capture, new PipelineModels(), speech, speech, speech, devices);
+        var waiting = false;
+        string? error = null;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await service.RunAsync(new(true), _ =>
+        {
+            devices.Inventory = [new("fixture", "Fixture", true, false), new("other", "Other", true, true)];
+            devices.Notify();
+            return Task.CompletedTask;
+        }, (_, _, _) => throw new AssertFailedException(), update =>
+        {
+            if (update.State == VoiceAssistantState.Error) error = update.Message;
+            if (update.State != VoiceAssistantState.Waiting) return;
+            waiting = true;
+            service.RequestStop();
+        }, timeout.Token);
+        Assert.AreEqual(expectedWaiting, waiting);
+        if (!expectedWaiting) StringAssert.Contains(error, "default microphone changed");
+    }
+
+    [TestMethod]
+    public async Task CancelDuringReadinessNeverStartsCapture()
+    {
+        var settings = new PipelineSettings();
+        await new MicrophonePreferenceStore(settings).SaveAsync(new(Enabled: true));
+        var capture = new FixtureCapture(null);
+        var speech = new PipelineSpeech(capture);
+        var service = BuildPipeline(settings, capture, new PipelineModels(), speech, speech, speech);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var listened = false;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var session = service.RunAsync(new(true), async token =>
+        {
+            waiting.TrySetResult();
+            await release.Task.WaitAsync(token);
+        }, (_, _, _) => Task.FromResult(false), status =>
+        {
+            if (status.State != VoiceAssistantState.Waiting) return;
+            listened = true;
+            service.RequestStop();
+        }, timeout.Token);
+        await waiting.Task.WaitAsync(timeout.Token);
+        service.CancelInteraction();
+        release.TrySetResult();
+        await session.WaitAsync(timeout.Token);
+        Assert.IsFalse(listened, "Cancelling initialization must not proceed to the armed microphone state.");
+    }
+
+    [TestMethod]
+    public async Task TranscriptReturnedAfterCancellationIsNeverSubmitted()
+    {
+        var settings = new PipelineSettings();
+        await new MicrophonePreferenceStore(settings).SaveAsync(new(Enabled: true));
+        var capture = new FixtureCapture(null);
+        var speech = new PipelineSpeech(capture);
+        var service = BuildPipeline(settings, capture, new PipelineModels(), speech, speech, speech);
+        var submits = 0;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await service.RunAsync(new(true), _ => Task.CompletedTask, (_, _, _) =>
+        {
+            submits++;
+            return Task.FromResult(true);
+        }, update =>
+        {
+            if (update.State == VoiceAssistantState.Transcribing) service.CancelInteraction();
+            if (update.State == VoiceAssistantState.Cancelling) service.RequestStop();
+        }, timeout.Token);
+        Assert.AreEqual(1, speech.Transcriptions);
+        Assert.AreEqual(0, submits);
+        Assert.AreEqual(AudioCaptureState.Stopped, capture.Status.State);
+    }
+
     [TestMethod, TestCategory("LiveTtsBenchmark")]
     public async Task CompareKokoroWithPiperAmyOnTheSameTextAndSpeed()
     {
@@ -368,8 +504,9 @@ public sealed class VoiceModelIntegrationTests
     }
 
     private static VoiceAssistantService BuildPipeline(PipelineSettings settings, FixtureCapture capture,
-        IVoiceDetectionModels models, ISpeechToTextService stt, ITextToSpeechService tts, IAudioPlaybackService player) =>
-        new(new VoiceDetectionSession(capture, models), models, capture, new PipelineDevice(),
+        IVoiceDetectionModels models, ISpeechToTextService stt, ITextToSpeechService tts, IAudioPlaybackService player,
+        PipelineDevice? devices = null) =>
+        new(new VoiceDetectionSession(capture, models), models, capture, devices ?? new PipelineDevice(),
             new MicrophonePreferenceStore(settings), new VoicePreferenceStore(settings), settings,
             stt as ISpeakerVerificationService ?? new PipelineSpeech(), stt, new SpeechOutputPreferenceStore(settings), tts, player);
 
@@ -388,9 +525,11 @@ public sealed class VoiceModelIntegrationTests
 
     private sealed class PipelineDevice : IAudioDeviceService
     {
-        public event EventHandler? DevicesChanged { add { } remove { } }
+        public event EventHandler? DevicesChanged;
+        public IReadOnlyList<AudioDevice> Inventory { get; set; } = [new("fixture", "Fixture", true, true)];
+        public void Notify() => DevicesChanged?.Invoke(this, EventArgs.Empty);
         public Task<IReadOnlyList<AudioDevice>> ListAsync(CancellationToken token = default) =>
-            Task.FromResult<IReadOnlyList<AudioDevice>>([new("fixture", "Fixture", true, true)]);
+            Task.FromResult(Inventory);
     }
 
     private sealed class PipelineModels : IVoiceDetectionModels
@@ -407,17 +546,20 @@ public sealed class VoiceModelIntegrationTests
         }
     }
 
-    private sealed class PipelineSpeech(FixtureCapture? capture = null, bool reject = false) :
+    private sealed class PipelineSpeech(FixtureCapture? capture = null, bool reject = false,
+        bool profileReady = true, bool speakerFault = false) :
         ISpeechToTextService, ITextToSpeechService, IAudioPlaybackService, ISpeakerVerificationService
     {
         public List<string> Spoken { get; } = [];
         public int Verifications { get; private set; }
+        public int Transcriptions { get; private set; }
         public Task<bool> CheckAsync(CancellationToken token) => Task.FromResult(true);
         public Task<bool> CheckModelAsync(CancellationToken token) => Task.FromResult(true);
-        public Task<bool> HasProfileAsync(CancellationToken token) => Task.FromResult(true);
+        public Task<bool> HasProfileAsync(CancellationToken token) => Task.FromResult(profileReady);
         public Task<SpeechTranscription> TranscribeAsync(SpeechSegment segment, CancellationToken token)
         {
             Assert.AreEqual(AudioCaptureState.Stopped, capture?.Status.State);
+            Transcriptions++;
             return Task.FromResult(new SpeechTranscription("a command", segment.Duration, TimeSpan.Zero, "fake", "en"));
         }
         public Task<SynthesizedAudio> SynthesizeAsync(string text, float speed, CancellationToken token)
@@ -435,10 +577,36 @@ public sealed class VoiceModelIntegrationTests
         public Task<SpeakerResult> VerifyAsync(SpeechSegment segment, CancellationToken token)
         {
             Verifications++;
-            return Task.FromResult(new SpeakerResult(reject ? SpeakerDecision.NotMatched : SpeakerDecision.Matched, null, .65, TimeSpan.Zero));
+            var outcome = speakerFault ? SpeakerDecision.Faulted : reject ? SpeakerDecision.NotMatched : SpeakerDecision.Matched;
+            return Task.FromResult(new SpeakerResult(outcome, null, .65, TimeSpan.Zero));
         }
         public Task DeleteAsync(CancellationToken token) => throw new AssertFailedException();
     }
 
     private sealed record Paths(string DataDirectory) : IApplicationPaths;
+
+    [TestMethod]
+    public async Task VoiceDiagnosticsNamesMissingFilesWithoutDependingOnCurrentDirectory()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "arvi-missing-models-" + Guid.NewGuid().ToString("N"));
+        var paths = new Paths(root);
+        using var synthesis = new SherpaTextToSpeechService(paths);
+        var diagnostics = await new VoiceModelDiagnostics(paths, synthesis).CheckAsync(default);
+        Assert.IsTrue(diagnostics.Any(line => line.Contains(Path.Combine(root, "Models"), StringComparison.Ordinal)));
+        Assert.IsTrue(diagnostics.Any(line => line.Contains("missing silero_vad.onnx", StringComparison.Ordinal)));
+        Assert.IsTrue(diagnostics.Any(line => line.Contains("missing campplus.onnx", StringComparison.Ordinal)));
+    }
+
+    [TestMethod, TestCategory("LiveInstalledVoiceModels")]
+    public async Task WindowsUserInstallationValidatesAllModelsAndNativeRuntime()
+    {
+        if (Environment.GetEnvironmentVariable("ARVI_INSTALLED_VOICE_LIVE") != "1")
+            Assert.Inconclusive("Set ARVI_INSTALLED_VOICE_LIVE=1 after installing the Windows-user voice models.");
+        var paths = new Arvi.Infrastructure.Configuration.ApplicationPathProvider();
+        using var synthesis = new SherpaTextToSpeechService(paths);
+        var diagnostics = await new VoiceModelDiagnostics(paths, synthesis).CheckAsync(default);
+        Assert.AreEqual(5, diagnostics.Count(line => line.EndsWith("Pinned model files verified.", StringComparison.Ordinal)),
+            string.Join(Environment.NewLine, diagnostics));
+        Assert.IsTrue(diagnostics.Any(line => line.StartsWith("Sherpa-ONNX native library loadable.", StringComparison.Ordinal)));
+    }
 }

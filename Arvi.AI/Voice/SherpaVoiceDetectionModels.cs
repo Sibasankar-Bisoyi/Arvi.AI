@@ -19,14 +19,14 @@ public sealed class SherpaVoiceDetectionModels(IApplicationPaths paths) : IVoice
     private const string Label = "HEY_ARVI";
     private const string Pronunciations = "HH EY1 AA1 R V IY0 @HEY_ARVI\nHH EY1 AA1 R V IY1 @HEY_ARVI\n";
 
-    private static readonly Asset[] WakeAssets =
+    internal static readonly Asset[] WakeAssets =
     [
         new(Encoder, 4599656, "408BBD740838C42D5BF6D1C5B80B3C88B616C7860B92D980328B5B068C76AE48"),
         new(Decoder, 759829, "63A22DD60F40FFF082AC3E09AFA507F6787DA36DF76DED2FBE145FA233E22C21"),
         new(Joiner, 86629, "190D4067B4CC20B72A42A1916E69D92052000FB7051A427EBB1BC72A69207DC1"),
         new(Tokens, 1928, "2D3F32311F9B692B964DA3C90E830258D3E78E013CB0C992DBFB15CD5A1A71B0")
     ];
-    private static readonly Asset[] VadAssets =
+    internal static readonly Asset[] VadAssets =
         [new(Silero, 643854, "9E2449E1087496D8D4CABA907F23E0BD3F78D91FA552479BB9C23AC09CBB1FD6")];
 
     public VoiceModelStatus Check(CancellationToken token = default)
@@ -94,6 +94,8 @@ public sealed class SherpaVoiceDetectionModels(IApplicationPaths paths) : IVoice
     internal static VerifiedFiles Verify(IApplicationPaths paths, string subdirectory, Asset[] assets, CancellationToken token)
     {
         if (!Supported) throw new PlatformNotSupportedException("Voice detection requires Windows x64.");
+        if (!Path.IsPathFullyQualified(paths.DataDirectory))
+            throw new InvalidDataException("The application data directory is unavailable.");
         var models = Path.Combine(paths.DataDirectory, "Models");
         var folder = Path.Combine(models, subdirectory);
         foreach (var directory in new[] { models, folder })

@@ -15,7 +15,7 @@ public sealed class SherpaTextToSpeechService(IApplicationPaths paths) : ITextTo
     private const string Model = "model.int8.onnx";
     private const string Voices = "voices.bin";
     private const string Tokens = "tokens.txt";
-    private static readonly SherpaVoiceDetectionModels.Asset[] Assets =
+    internal static readonly SherpaVoiceDetectionModels.Asset[] Assets =
     [
         new(Model, 134186977, "E0530C5031C03C5DC957EDFC6D72582C2246E9B4566643FF67EEB03610C11641"),
         new(Voices, 5755904, "A372C67B056EF0B695C375D39B99630D23FB07AD4C8D87AA32A19A62FCA523AD"),

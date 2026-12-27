@@ -1,5 +1,8 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+
+    <sys:Double x:Key="ChatDisabledSurfaceOpacity">0.45</sys:Double>
 
     <Style x:Key="ChatButtonStyle" TargetType="Button">
         <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}"/>
@@ -30,7 +33,7 @@
                             <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource PrimaryTextBrush}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="Surface" Property="Opacity" Value="0.45"/>
+                            <Setter TargetName="Surface" Property="Opacity" Value="{DynamicResource ChatDisabledSurfaceOpacity}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

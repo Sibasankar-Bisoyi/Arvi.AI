@@ -22,6 +22,23 @@ public sealed class SpeechSynthesisTests
     }
 
     [TestMethod]
+    public void StreamingUrlIsRemovedEvenWhenTheSchemeSpansChunks()
+    {
+        var buffer = new SpeechTextBuffer();
+        CollectionAssert.AreEqual(new[] { "Hello." }, buffer.Append("Hello. See https", false).ToArray());
+        var remainder = buffer.Append("://example.test/path now.", true).ToArray();
+        CollectionAssert.AreEqual(new[] { "See now." }, remainder);
+    }
+
+    [TestMethod]
+    public void ClosingQuoteCannotExtendSegmentPastSynthesisLimit()
+    {
+        var text = new string('a', SpeechTextBuffer.SegmentLimit - 1) + "!\" Continue.";
+        var segments = new SpeechTextBuffer().Append(text, true).ToArray();
+        Assert.IsTrue(segments.All(segment => segment.Length <= SpeechTextBuffer.SegmentLimit));
+    }
+
+    [TestMethod]
     public void MarkdownAndLongFragmentsAreBounded()
     {
         var buffer = new SpeechTextBuffer();

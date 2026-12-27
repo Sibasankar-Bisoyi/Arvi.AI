@@ -11,7 +11,7 @@ public sealed class SherpaSpeakerEmbeddingExtractor(IApplicationPaths paths) : I
 {
     private const string Filename = "campplus.onnx";
     private const string Hash = "53CAB20BA8F2EB2F6E2D89ECC18E88EF3222169B61B4419CBC13666744A4574B";
-    private static readonly SherpaVoiceDetectionModels.Asset[] Assets = [new(Filename, 28281165, Hash)];
+    internal static readonly SherpaVoiceDetectionModels.Asset[] Assets = [new(Filename, 28281165, Hash)];
     private readonly object _owner = new();
     private SpeakerEmbeddingExtractor? _extractor;
     private bool _disposed;

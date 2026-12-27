@@ -46,7 +46,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         VoicePreferenceStore? voiceStore = null, ISpeechToTextService? speechToText = null,
         ITextToSpeechService? synthesis = null, IAudioPlaybackService? playback = null, SpeechOutputPreferenceStore? speechStore = null,
         ISpeakerVerificationService? speaker = null, IUserSettingsRepository? speakerSettings = null,
-        VoiceAssistantService? productionVoice = null)
+        VoiceAssistantService? productionVoice = null, Arvi.AI.Voice.VoiceModelDiagnostics? modelDiagnostics = null)
     {
         _devices = devices;
         _capture = capture;
@@ -61,6 +61,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         _speaker = speaker;
         _speakerSettings = speakerSettings;
         _productionVoice = productionVoice;
+        _modelDiagnostics = modelDiagnostics;
         _meter.Tick += (_, _) => UpdateCaptureStatus();
     }
 

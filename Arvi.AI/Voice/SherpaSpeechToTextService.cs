@@ -12,7 +12,7 @@ public sealed class SherpaSpeechToTextService(IApplicationPaths paths) : ISpeech
     private const string Encoder = "tiny.en-encoder.int8.onnx";
     private const string Decoder = "tiny.en-decoder.int8.onnx";
     private const string Tokens = "tiny.en-tokens.txt";
-    private static readonly SherpaVoiceDetectionModels.Asset[] Assets =
+    internal static readonly SherpaVoiceDetectionModels.Asset[] Assets =
     [
         new(Encoder, 12937772, "0CE578B827C94A961AACB8FA14B02F096504B337E5C94BE37C36238CBE3E8BC6"),
         new(Decoder, 89853865, "06C0E6FF6348D427E51839219D1C886C18CFDF411E629E33F5E1679BFF9C1527"),

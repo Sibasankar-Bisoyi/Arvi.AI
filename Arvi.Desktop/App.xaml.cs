@@ -88,6 +88,7 @@ public partial class App : System.Windows.Application
                 services.AddSingleton<IVoiceProfileStore, DpapiVoiceProfileStore>();
                 services.AddSingleton<ISpeakerVerificationService, SpeakerVerificationService>();
                 services.AddSingleton<VoicePreferenceStore>();
+                services.AddSingleton<VoiceModelDiagnostics>();
                 services.AddSingleton<VoiceAssistantService>();
                 services.AddSingleton<VoiceAssistantPreferenceStore>();
                 services.AddSingleton<ErrorDialogService>();

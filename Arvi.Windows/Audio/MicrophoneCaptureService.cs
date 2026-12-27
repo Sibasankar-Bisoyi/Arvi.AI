@@ -172,8 +172,10 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
             SetState(AudioCaptureState.DeviceUnavailable, "The selected microphone is unavailable.");
         else if (error is NotSupportedException)
             SetState(AudioCaptureState.Faulted, "This microphone audio format is unsupported.");
+        else if (error.HResult == unchecked((int)0x8889000A))
+            SetState(AudioCaptureState.Faulted, "The microphone is in use. Close the app using it and try again.");
         else
-            SetState(AudioCaptureState.Faulted, "The microphone could not be used.");
+            SetState(AudioCaptureState.Faulted, "Windows could not initialize the microphone. Check it in Windows Sound settings and try again.");
     }
 
     private void SetState(AudioCaptureState state, string? error = null) =>
@@ -197,8 +199,16 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
             {
                 bool next;
                 try { next = await frames.MoveNextAsync().ConfigureAwait(false); }
-                catch (OperationCanceledException) when (session.Token.IsCancellationRequested && !token.IsCancellationRequested) { yield break; }
-                if (!next || !ReferenceEquals(session, Volatile.Read(ref _session)) || session.Token.IsCancellationRequested) yield break;
+                catch (OperationCanceledException) when (session.Token.IsCancellationRequested && !token.IsCancellationRequested)
+                {
+                    next = false;
+                }
+                if (!next || !ReferenceEquals(session, Volatile.Read(ref _session)) || session.Token.IsCancellationRequested)
+                {
+                    if (session.DeviceLost)
+                        await session.Work.WaitAsync(token).ConfigureAwait(false);
+                    yield break;
+                }
                 yield return frames.Current;
             }
         }
