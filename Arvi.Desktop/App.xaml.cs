@@ -81,6 +81,9 @@ public partial class App : System.Windows.Application
                 services.AddSingleton<IVoiceDetectionModels, SherpaVoiceDetectionModels>();
                 services.AddSingleton<VoiceDetectionSession>();
                 services.AddSingleton<ISpeechToTextService, SherpaSpeechToTextService>();
+                services.AddSingleton<ITextToSpeechService, SherpaTextToSpeechService>();
+                services.AddSingleton<IAudioPlaybackService, NAudioSpeechPlayback>();
+                services.AddSingleton<SpeechOutputPreferenceStore>();
                 services.AddSingleton<VoicePreferenceStore>();
                 services.AddSingleton<ErrorDialogService>();
                 services.AddSingleton<GlobalExceptionHandler>();
@@ -309,6 +312,7 @@ public partial class App : System.Windows.Application
                 try
                 {
                     await ObserveShutdownAsync(host.Services.GetRequiredService<MicrophoneSettingsViewModel>().StopVoiceAsync(), timeout.Token, 0);
+                    await ObserveShutdownAsync(host.Services.GetRequiredService<MicrophoneSettingsViewModel>().StopSpeechOutputAsync(), timeout.Token, 0);
                     await ObserveShutdownAsync(host.Services.GetRequiredService<IMicrophoneCaptureService>().StopAsync(), timeout.Token, 0);
                     await ObserveShutdownAsync(host.Services.GetRequiredService<IInferenceScheduler>().StopAsync(), timeout.Token, 0);
                     await ObserveShutdownAsync(host.Services.GetRequiredService<LLMHealthService>().StopAsync(), timeout.Token, 0);

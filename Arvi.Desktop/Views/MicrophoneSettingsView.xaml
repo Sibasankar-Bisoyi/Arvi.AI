@@ -56,6 +56,29 @@
                 <Button Content="Stop wake test" Style="{StaticResource ChatButtonStyle}" Command="{Binding StopVoiceCommand}" Margin="0,0,8,4"/>
                 <Button Content="Check models" Style="{StaticResource ChatButtonStyle}" Command="{Binding RefreshVoiceModelsCommand}" Margin="0,0,0,4"/>
             </WrapPanel>
+            <Separator Margin="0,16,0,12"/>
+            <TextBlock Text="Speech Synthesis" FontWeight="SemiBold"/>
+            <TextBlock Text="Sherpa-ONNX / Kokoro INT8 / English" Margin="0,6,0,0"/>
+            <TextBlock Text="Output: Windows default speakers" Margin="0,4,0,0"/>
+            <TextBlock Text="{Binding SpeechModelStatus}" TextWrapping="Wrap" Margin="0,4,0,8"/>
+            <StackPanel IsEnabled="{Binding CanConfigureSpeech}">
+                <CheckBox Content="Enable speech output" IsChecked="{Binding SpeechEnabled}"/>
+                <Label Content="_Speech speed" Target="{Binding ElementName=SpeechSpeed}"/>
+                <Slider x:Name="SpeechSpeed" Minimum="0.5" Maximum="2" Value="{Binding SpeechSpeed}" TickFrequency="0.05" IsSnapToTickEnabled="True"/>
+                <TextBlock Text="{Binding SpeechSpeed, StringFormat={}{0:F2}x}"/>
+                <Label Content="_Volume" Target="{Binding ElementName=SpeechVolume}"/>
+                <Slider x:Name="SpeechVolume" Minimum="0" Maximum="1" Value="{Binding SpeechVolume}" TickFrequency="0.01" IsSnapToTickEnabled="True"/>
+                <TextBlock Text="{Binding SpeechVolume, StringFormat={}{0:P0}}"/>
+            </StackPanel>
+            <Label Content="_Test speech" Target="{Binding ElementName=SpeechText}"/>
+            <TextBox x:Name="SpeechText" MaxLength="8192" TextWrapping="Wrap" Text="{Binding SpeechText, UpdateSourceTrigger=PropertyChanged}"/>
+            <WrapPanel Margin="0,10,0,0">
+                <Button Content="_Test voice" Style="{StaticResource ChatButtonStyle}" Command="{Binding TestVoiceCommand}" Margin="0,0,8,4"/>
+                <Button Content="Stop spee_ch" Style="{StaticResource ChatButtonStyle}" Command="{Binding StopSpeechOutputCommand}" Margin="0,0,8,4"/>
+                <Button Content="_Save speech preferences" Style="{StaticResource ChatButtonStyle}" Command="{Binding SaveSpeechOutputCommand}" Margin="0,0,8,4"/>
+                <Button Content="Check voice _model" Style="{StaticResource ChatButtonStyle}" Command="{Binding CheckSpeechModelCommand}" Margin="0,0,0,4"/>
+            </WrapPanel>
+            <TextBlock Text="{Binding SpeechOutputStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
         </StackPanel>
     </Border>
 </UserControl>

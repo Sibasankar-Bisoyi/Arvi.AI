@@ -37,7 +37,8 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
 
     public MicrophoneSettingsViewModel(IAudioDeviceService devices, IMicrophoneCaptureService capture, MicrophonePreferenceStore store,
         IVoiceDetectionModels? voiceModels = null, VoiceDetectionSession? voiceSession = null,
-        VoicePreferenceStore? voiceStore = null, ISpeechToTextService? speechToText = null)
+        VoicePreferenceStore? voiceStore = null, ISpeechToTextService? speechToText = null,
+        ITextToSpeechService? synthesis = null, IAudioPlaybackService? playback = null, SpeechOutputPreferenceStore? speechStore = null)
     {
         _devices = devices;
         _capture = capture;
@@ -46,6 +47,9 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         _voiceSession = voiceSession;
         _voiceStore = voiceStore;
         _speechToText = speechToText;
+        _synthesis = synthesis;
+        _playback = playback;
+        _speechStore = speechStore;
         _meter.Tick += (_, _) => UpdateCaptureStatus();
     }
 
@@ -94,6 +98,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
             NotifyPreferences();
             await RefreshDevicesAsync();
             await LoadVoiceAsync(token);
+            await LoadSpeechOutputAsync(token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception) { if (!token.IsCancellationRequested) Notice = "Microphone preferences could not be loaded."; }
@@ -113,6 +118,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         lifetime.Dispose();
         _meter.Stop();
         await StopVoiceAsync();
+        await StopSpeechOutputAsync();
         await _capture.StopAsync();
         UpdateCaptureStatus();
     }
@@ -210,7 +216,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         }
     }
 
-    private bool CanTest() => !VoiceRunning && (TestRunning || (CanEdit && _canPersist && AccessEnabled && !Muted && SelectedDevice is { Available: true }));
+    private bool CanTest() => _speechStop is null && !VoiceRunning && (TestRunning || (CanEdit && _canPersist && AccessEnabled && !Muted && SelectedDevice is { Available: true }));
 
     [RelayCommand(CanExecute = nameof(CanTest), AllowConcurrentExecutions = true)]
     private async Task ToggleTestAsync()
@@ -272,5 +278,9 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         StartVoiceCommand.NotifyCanExecuteChanged();
         TestSpeechRecognitionCommand.NotifyCanExecuteChanged();
         StopVoiceCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanConfigureSpeech));
+        TestVoiceCommand.NotifyCanExecuteChanged();
+        StopSpeechOutputCommand.NotifyCanExecuteChanged();
+        SaveSpeechOutputCommand.NotifyCanExecuteChanged();
     }
 }

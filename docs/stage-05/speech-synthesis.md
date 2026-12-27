@@ -1,0 +1,33 @@
+# Stage 5 Step 4 speech synthesis
+
+## Architecture decision
+
+The test workflow uses Sherpa-ONNX 1.13.8 on CPU with the Kokoro v0.19 English INT8 export, speaker 0, and NAudio.Wasapi 2.3.0 shared-mode playback. It reuses the existing Windows x64 .NET stack. Kokoro and VITS are model architectures. Sherpa can host both. Piper/VITS is a candidate for lower latency, but each voice has its own terms and quality characteristics. Windows SAPI can synthesize with installed desktop voices and would add a different Windows-specific backend with machine-dependent voice availability. This selection is provisional pending equivalent-text performance and human listening comparisons. No Indian English voice is enabled. [Sherpa model documentation](https://github.com/k2-fsa/sherpa-onnx/blob/master/sherpa-onnx/c-api/docs/tts.dox) · [Piper/VITS voice catalog](https://k2-fsa.github.io/sherpa/onnx/tts/all/English/) · [Windows SAPI voices](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ms723602(v=vs.85))
+
+Sherpa-ONNX and the Kokoro model bundle carry Apache-2.0 licenses. The pronunciation data comes from eSpeak NG, a separate project under GPL-3.0-or-later. Keep licenses and notices with any distribution and review obligations for the particular components distributed. Arvi does not redistribute this model bundle in Git. [Sherpa license](https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE) · [Kokoro v0.19 release notes](https://huggingface.co/hexgrad/kLegacy/blob/main/v0.19/demo/HEARME.txt) · [eSpeak NG license](https://github.com/espeak-ng/espeak-ng/blob/master/COPYING)
+
+## Installation and settings
+
+Download and unpack the official release asset. The downloaded archive measured 103,248,205 bytes with SHA-256 `C9F0DD393615805B0BAB050C340834D5E684E732AEC91C0E860CD30E982C08BD`. Copy its contents into `%LOCALAPPDATA%/Arvi.AI/Models/SpeechSynthesis`. The full extracted bundle measured 157,947,103 bytes. The adapter pins `model.int8.onnx`, `voices.bin`, `tokens.txt` and the pronunciation directory manifest. Keep the complete `espeak-ng-data` tree. [Official Kokoro INT8 archive](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-en-v0_19.tar.bz2)
+
+Open microphone settings and find Speech Synthesis. Verify the model, enable speech output, choose speed and volume, and select **Test voice**. **Save speech preferences** writes enablement, speed and volume to the existing SQLite settings table. Defaults are disabled, 1.0× and 80%. Settings are snapshotted per session. Output uses the Windows multimedia default at the start of each sentence, so a default-device change can affect the next segment. A playback error ends the whole session. This version exposes a single English voice and the Windows default output policy.
+
+## Processing and interruption
+
+The text buffer accepts up to 8,192 UTF-16 code units per session and produces segments up to 240. It retains ambiguous terminal punctuation across chunks, recognizes common abbreviations and decimal boundaries, and falls back to a space or a Unicode-safe split for long input. Fenced code is skipped. Inline code keeps its text, links keep labels, and URL destinations are dropped. This is a bounded speech-oriented Markdown subset. Unsupported or unclosed formatting can affect pronunciation and latency. The display text remains separate from normalization.
+
+The audio channel holds one ready sentence. Playback consumes it in order while the producer prepares the next sentence and waits when the slot is full. One model call and one playback call can be active. Audio is owned managed mono float PCM at 24 kHz. There is no recording file, text telemetry, test-text persistence, or network request in this pipeline. The settings test excludes the microphone and STT test workflows for its lifetime.
+
+Stop cancels the queue and requests WASAPI stop independently of native synthesis. The Sherpa callback can stop between native synthesis chunks. A chunk already running may finish before disposal. Its cancelled result is suppressed, and the test stays busy until both workers exit. A subsequent test starts with an empty queue.
+
+## Verification and remaining acceptance
+
+The pre-change regression suite passed 164 tests with the two Ollama opt-ins skipped. The real-model test produced valid non-silent 24 kHz audio. The 1.0× phrase produced 4.60 seconds in 24.13 seconds cold, and the 1.5× phrase produced 3.28 seconds in 14.97 seconds warm, approximate real-time factors of 5.25 and 4.56. These are synthesis-only observations and include cold model initialization. They show that this host's initial configuration can leave pauses between queued sentences. The fixture does not establish intelligibility or naturalness.
+
+For listening acceptance, play the same greetings, questions, technical terms, Indian names and place names, abbreviations, dates and Markdown examples through each candidate. Test 0.5×, 1× and 2×, with speakers and headphones. Score intelligibility, pronunciation, rhythm and clipping independently. Recheck device changes and disconnection during playback, hit Stop midway through speech, and start a fresh test. Verify theme, keyboard, hide/restore, restart persistence and shutdown in WPF. Record first-playback latency and audible stop separately from synthesis time. Repeat for 10, 25, 50, 100 and 250 word samples, then perform 100 actual operations and a 30-minute run with working set, CPU and underruns recorded. Verify disconnected operation in an authorized isolated environment.
+
+Physical audibility, voice quality, comparative benchmarks, and sustained native performance remain outstanding. Earlier STT and microphone acceptance items are tracked in the Stage 5 speech recognition, voice detection and audio infrastructure guides.
+
+The Windows test host reported an Intel Core i5-12500H with 16 logical processors. A muted WASAPI endpoint test completed playback, then returned after cancellation and cleanup at 392 ms from the start of a request with a 350 ms cancellation timer. It successfully played again. This is elapsed task time with zero volume. The fake-adapter test ran 100 ordered and cancelled sessions. Both live Ollama opt-ins and the existing WPF chat and restart smoke tests passed.
+
+Final Debug and Release builds each finished with zero warnings and errors. Each configuration passed 171 tests with two Ollama opt-ins run separately. The isolated WPF synthesis smoke verified Light and Dark themes, model readiness, SQLite settings, real synthesis, muted rendering, Stop and no microphone activation. The configured NuGet sources reported no known vulnerable direct or transitive packages.

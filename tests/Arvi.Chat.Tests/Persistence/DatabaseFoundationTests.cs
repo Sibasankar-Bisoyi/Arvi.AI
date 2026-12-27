@@ -837,6 +837,27 @@ public sealed class DatabaseFoundationTests
     }
 
     [TestMethod]
+    public async Task SpeechOutputPreferencesSurviveSqliteRestartAndRejectInvalidValues()
+    {
+        using var profile = new DatabaseProfile();
+        var expected = new Arvi.Application.Services.Voice.SpeechOutputPreferences(true, 1.25f, .35f);
+        using (var first = profile.BuildServices())
+        {
+            Assert.AreEqual(DatabaseStatus.Ready, (await first.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+            var preferences = new Arvi.Application.Services.Voice.SpeechOutputPreferenceStore(first.GetRequiredService<IUserSettingsRepository>());
+            Assert.IsFalse((await preferences.LoadAsync(default)).Enabled);
+            await preferences.SaveAsync(expected, default);
+        }
+        using var restored = profile.BuildServices();
+        Assert.AreEqual(DatabaseStatus.Ready, (await restored.GetRequiredService<IDatabaseInitializer>().InitializeAsync()).Status);
+        var repository = restored.GetRequiredService<IUserSettingsRepository>();
+        var store = new Arvi.Application.Services.Voice.SpeechOutputPreferenceStore(repository);
+        Assert.AreEqual(expected, await store.LoadAsync(default));
+        await repository.UpsertAsync(new Dictionary<string, string> { ["audio.speech-output"] = """{"Enabled":true,"Speed":99,"Volume":0.8}""" });
+        Assert.AreEqual(new Arvi.Application.Services.Voice.SpeechOutputPreferences(), await store.LoadAsync(default));
+    }
+
+    [TestMethod]
     public async Task MicrophoneAccessMuteAndEndpointSurviveSqliteRestart()
     {
         using var profile = new DatabaseProfile();
