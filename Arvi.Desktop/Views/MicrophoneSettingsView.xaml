@@ -93,6 +93,29 @@
             </Expander>
             <TextBlock Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap"
                        Text="Microphone test audio is processed on this device and kept only in memory."/>
+            <Expander Header="Audio Diagnostics" Margin="0,12,0,0">
+                <StackPanel>
+                    <TextBlock Text="Record up to 30 seconds. Audio stays in memory and is cleared when you leave Microphone Settings."
+                               TextWrapping="Wrap" Style="{StaticResource SecondaryTextStyle}"/>
+                    <WrapPanel Margin="0,8,0,0">
+                        <Button Content="Start recording" Command="{Binding StartRecordingCommand}" Margin="0,0,8,4"/>
+                        <Button Content="Stop recording" Command="{Binding StopRecordingCommand}" Margin="0,0,8,4"/>
+                        <Button Content="Cancel operation" Command="{Binding CancelDiagnosticCommand}" Margin="0,0,8,4"/>
+                        <Button Content="Delete recording" Command="{Binding DeleteRecordingCommand}" Margin="0,0,8,4"/>
+                    </WrapPanel>
+                    <WrapPanel Margin="0,8,0,0">
+                        <Button Content="Play original audio" Command="{Binding PlayOriginalAudioCommand}" Margin="0,0,8,4"/>
+                        <Button Content="Play normalized audio" Command="{Binding PlayNormalizedAudioCommand}" Margin="0,0,8,4"/>
+                        <Button Content="Test wake-word detection" Command="{Binding TestRecordedWakeCommand}" Margin="0,0,8,4"/>
+                        <Button Content="Test VAD" Command="{Binding TestRecordedVadCommand}" Margin="0,0,8,4"/>
+                        <Button Content="Test speech recognition" Command="{Binding TestRecordedSttCommand}" Margin="0,0,8,4"/>
+                    </WrapPanel>
+                    <TextBlock Text="{Binding RecordingMetrics}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding RecordingResult}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                </StackPanel>
+            </Expander>
+            <TextBlock Text="{Binding RecordingStatus}" FontWeight="SemiBold" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite"/>
             <Separator Margin="0,16,0,12"/>
             <TextBlock Text="Wake-word and voice detection" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
             <TextBlock Text="{Binding WakePhrase, StringFormat='Wake phrase: {0}'}"/>

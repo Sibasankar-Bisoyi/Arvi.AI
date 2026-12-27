@@ -27,7 +27,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
     private bool _canPersist;
     private readonly VoiceAssistantService? _productionVoice;
 
-    internal bool VoiceDiagnosticsBusy => _saving || _voiceSaving || _speakerSaving || VoiceRunning || TestRunning ||
+    internal bool VoiceDiagnosticsBusy => _diagnosticCancel is not null || _saving || _voiceSaving || _speakerSaving || VoiceRunning || TestRunning ||
         _speechStop is not null || _speakerStop is not null;
     internal void RefreshVoiceOwnership() => UpdateAvailability();
 
@@ -131,6 +131,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         lifetime.Cancel();
         lifetime.Dispose();
         _meter.Stop();
+        await ClearAudioDiagnosticsAsync();
         await StopVoiceAsync();
         RecognizedText = null;
         await StopSpeechOutputAsync();
@@ -150,6 +151,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         NotifyPreferences();
         try
         {
+            await ClearAudioDiagnosticsAsync();
             await StopVoiceAsync();
             await StopSpeakerAsync();
             await _capture.ConfigureAsync(value, token);
@@ -239,7 +241,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         }
     }
 
-    private bool CanTest() => _productionVoice?.Running != true && _speakerStop is null && _speechStop is null && !VoiceRunning &&
+    private bool CanTest() => _diagnosticCancel is null && _productionVoice?.Running != true && _speakerStop is null && _speechStop is null && !VoiceRunning &&
         (TestRunning || (CanEdit && _canPersist && AccessEnabled && !Muted && SelectedDevice is { Available: true }));
 
     [RelayCommand(CanExecute = nameof(CanTest), AllowConcurrentExecutions = true)]
@@ -303,6 +305,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
 
     private void UpdateAvailability()
     {
+        UpdateRecordingAvailability();
         OnPropertyChanged(nameof(CanEdit));
         OnPropertyChanged(nameof(TestRunning));
         OnPropertyChanged(nameof(TestLabel));

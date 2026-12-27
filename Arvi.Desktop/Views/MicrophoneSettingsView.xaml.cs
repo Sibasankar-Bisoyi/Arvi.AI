@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Controls;
 using Arvi.Desktop.ViewModels;
 
@@ -6,14 +7,31 @@ namespace Arvi.Desktop.Views;
 public partial class MicrophoneSettingsView : UserControl
 {
     private MicrophoneSettingsViewModel? _active;
+    private Window? _window;
 
     public MicrophoneSettingsView()
     {
         InitializeComponent();
-        Loaded += (_, _) => UpdateActiveView();
-        Unloaded += (_, _) => UpdateActiveView();
+        Loaded += (_, _) =>
+        {
+            _window = Window.GetWindow(this);
+            if (_window is not null) _window.StateChanged += WindowStateChanged;
+            UpdateActiveView();
+        };
+        Unloaded += (_, _) =>
+        {
+            if (_window is not null) _window.StateChanged -= WindowStateChanged;
+            _window = null;
+            UpdateActiveView();
+        };
         IsVisibleChanged += (_, _) => UpdateActiveView();
         DataContextChanged += (_, _) => UpdateActiveView();
+    }
+
+    private void WindowStateChanged(object? sender, EventArgs args)
+    {
+        if (_window?.WindowState == WindowState.Minimized && _active is { } active)
+            _ = active.ClearAudioDiagnosticsAsync();
     }
 
     private void UpdateActiveView()

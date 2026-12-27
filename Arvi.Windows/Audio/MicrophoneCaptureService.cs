@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Arvi.Windows.Audio;
 
-public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsyncDisposable, IDisposable
+public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAudioDiagnosticCapture, IAsyncDisposable, IDisposable
 {
     private readonly IAudioDeviceService _devices;
     private readonly Func<string?, IAudioInput> _open;
@@ -57,23 +57,70 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
         finally { _lifecycle.Release(); }
     }
 
-    public async Task StartAsync(CancellationToken token = default)
+    public async Task StartAsync(CancellationToken token = default) =>
+        await StartSessionAsync(token, diagnostic: false).ConfigureAwait(false);
+
+    private async Task<Session?> StartSessionAsync(CancellationToken token, bool diagnostic)
     {
-        Task started;
+        Session session;
         await _lifecycle.WaitAsync(token).ConfigureAwait(false);
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (!_preferences.Enabled || _preferences.Muted || _session is { Work.IsCompleted: false }) return;
+            if (!_preferences.Enabled || _preferences.Muted || _session is { Work.IsCompleted: false }) return null;
             await StopCoreAsync("RestartCleanup").ConfigureAwait(false);
             SetState(AudioCaptureState.Starting);
-            var session = new Session(_preferences.EndpointId, token);
+            session = new Session(_preferences.EndpointId, token) { Diagnostic = diagnostic };
             Volatile.Write(ref _session, session);
             session.Work = Task.Run(() => CaptureAsync(session));
-            started = session.Started.Task;
         }
         finally { _lifecycle.Release(); }
-        await started.ConfigureAwait(false);
+        await session.Started.Task.ConfigureAwait(false);
+        return session;
+    }
+
+    public async Task<AudioDiagnosticRecording> RecordAsync(CancellationToken stop, CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop, token);
+        limit.CancelAfter(TimeSpan.FromSeconds(AudioDiagnosticRecording.MaximumSeconds));
+        Session? session = null;
+        AudioDiagnosticRecording? recording = null;
+        var keep = false;
+        try
+        {
+            session = await StartSessionAsync(limit.Token, diagnostic: true).ConfigureAwait(false);
+            if (session is null) throw new InvalidOperationException("Microphone access is off, muted, or in use.");
+            recording = session.Recording;
+            if (recording is null) throw new InvalidOperationException(Status.Error ?? "The microphone did not start.");
+            await foreach (var frame in ReadSessionFramesAsync(session, limit.Token).ConfigureAwait(false))
+            {
+                recording.AddFrame(frame);
+                if (recording.FrameCount == AudioDiagnosticRecording.MaximumSeconds * 50) break;
+            }
+            token.ThrowIfCancellationRequested();
+            var status = Status;
+            if (status.Error is { } error) throw new InvalidOperationException(error);
+            if (recording.FrameCount == 0) throw new InvalidOperationException("No complete microphone frames arrived.");
+            keep = true;
+            return recording;
+        }
+        finally
+        {
+            if (session is not null)
+            {
+                await _lifecycle.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    if (ReferenceEquals(_session, session))
+                    {
+                        await StopCoreAsync("DiagnosticRecordingEnded").ConfigureAwait(false);
+                        if (keep) recording!.CaptureStatus = Status;
+                    }
+                }
+                finally { _lifecycle.Release(); }
+            }
+            if (!keep) recording?.Dispose();
+        }
     }
 
     public async Task StopAsync()
@@ -116,6 +163,7 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
             Volatile.Write(ref session.EndpointId, input.EndpointId);
             session.SetFormat(input.EndpointName, input.Format);
             var converter = new AudioFormatConverter(input.Format);
+            if (session.Diagnostic) session.Recording = new(input.Format);
             input.Data += session.Enqueue;
             input.Ended += session.End;
             try
@@ -204,7 +252,13 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
     public async IAsyncEnumerable<AudioFrame> ReadFramesAsync([EnumeratorCancellation] CancellationToken token = default)
     {
         var session = Volatile.Read(ref _session);
-        if (session is null) yield break;
+        if (session is null || session.Diagnostic) yield break;
+        await foreach (var frame in ReadSessionFramesAsync(session, token).ConfigureAwait(false)) yield return frame;
+    }
+
+    private async IAsyncEnumerable<AudioFrame> ReadSessionFramesAsync(Session session,
+        [EnumeratorCancellation] CancellationToken token)
+    {
         if (!session.TryAcquireReader()) yield break;
         try
         {
@@ -320,6 +374,8 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
         public CancellationToken Token { get; }
         public string? RequestedId { get; }
         public string? EndpointId;
+        public bool Diagnostic { get; init; }
+        public AudioDiagnosticRecording? Recording { get; set; }
         public Task Work = Task.CompletedTask;
         public volatile bool DeviceLost;
         public int Checking;
@@ -441,6 +497,7 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
                 Interlocked.Increment(ref _dropped);
                 return;
             }
+            Recording?.AddOriginal(buffer.AsSpan(0, count));
             Raw.Writer.TryWrite((sequence, buffer.AsSpan(0, count).ToArray()));
         }
 

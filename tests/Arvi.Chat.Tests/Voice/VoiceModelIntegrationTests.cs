@@ -63,6 +63,36 @@ public sealed class VoiceModelIntegrationTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod, TestCategory("LiveVoiceModels")]
+    public async Task DiagnosticReplayUsesLocalModelsAcrossSilenceOffsets()
+    {
+        var path = Environment.GetEnvironmentVariable("ARVI_VOICE_FIXTURES");
+        var stt = Environment.GetEnvironmentVariable("ARVI_STT_FIXTURES");
+        if (path is null || stt is null) Assert.Inconclusive("Provide both local model fixture directories.");
+        var models = new SherpaVoiceDetectionModels(new Paths(Path.GetFullPath(path!)));
+        using var wave = new WaveFileReader(Path.Combine(path!, "phrase.wav"));
+        var input = new byte[checked((int)wave.Length)];
+        wave.ReadExactly(input);
+        using var recognizer = new SherpaSpeechToTextService(new Paths(Path.GetFullPath(stt!)));
+        var missed = new List<int>();
+        for (var lead = 0; lead <= 3200; lead += 50)
+        {
+            using var recording = new AudioDiagnosticRecording(AudioFormat.Speech);
+            var injected = new byte[(lead * 32 + input.Length + 16000 + 639) / 640 * 640];
+            input.CopyTo(injected.AsSpan(lead * 32));
+            for (var offset = 0; offset < injected.Length; offset += 640)
+                recording.AddFrame(new(offset / 640, injected.AsMemory(offset, 640), false));
+            var wake = AudioDiagnosticReplay.Wake(recording, models, WakeSensitivity.High, default);
+            if (wake.Contains("No wake detected.", StringComparison.Ordinal)) missed.Add(lead);
+            if (lead != 0) continue;
+            StringAssert.Contains(AudioDiagnosticReplay.Vad(recording, models, new(), default), "Speech segment");
+            StringAssert.Contains((await AudioDiagnosticReplay.TranscribeAsync(recording, recognizer, null, default))
+                .ToLowerInvariant(), "weather update");
+        }
+        TestContext.WriteLine($"Issue #3990 sweep (High, synthetic phrase): {65 - missed.Count}/65 detected. " +
+            $"Misses at added lead-in ms: [{string.Join(", ", missed)}].");
+    }
+
+    [TestMethod, TestCategory("LiveVoiceModels")]
     public void KeywordSurvivesTheMeasuredMicrophonesAudioConversions()
     {
         var path = Environment.GetEnvironmentVariable("ARVI_VOICE_FIXTURES");

@@ -1,5 +1,6 @@
 using Arvi.AI.Voice;
 using Arvi.Application.Abstractions.Audio;
+using Arvi.Domain.Audio;
 using Arvi.Application.Interfaces;
 using Arvi.Application.Services.Voice;
 using Arvi.Windows.Audio;
@@ -118,6 +119,11 @@ public sealed class SpeechSynthesisTests
         var playback = new NAudioSpeechPlayback();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await playback.PlayAsync(new(new float[4800], 24000, TimeSpan.Zero, "fixture"), 0, deadline.Token);
+        await playback.PlayRecordingAsync(new byte[4800 * 8], new(48000, 2, 32, AudioEncoding.Float), deadline.Token);
+        using var recordingStop = new CancellationTokenSource(TimeSpan.FromMilliseconds(350));
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            playback.PlayRecordingAsync(new byte[160000], AudioFormat.Speech, recordingStop.Token));
+        await playback.PlayRecordingAsync(new byte[3200], AudioFormat.Speech, deadline.Token);
         using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(350));
         var watch = System.Diagnostics.Stopwatch.StartNew();
         await Assert.ThrowsAsync<OperationCanceledException>(() =>

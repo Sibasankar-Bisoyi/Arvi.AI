@@ -127,6 +127,72 @@ public sealed class AudioInfrastructureTests
     }
 
     [TestMethod]
+    public void FragmentedMonoFloatSineRetainsItsPeakAndRms()
+    {
+        var input = new byte[16000 * sizeof(float)];
+        for (var sample = 0; sample < 16000; sample++)
+            BinaryPrimitives.WriteSingleLittleEndian(input.AsSpan(sample * sizeof(float)),
+                (float)(0.25 * Math.Sin(2 * Math.PI * 1000 * sample / 16000)));
+        var converter = new AudioFormatConverter(new(16000, 1, 32, AudioEncoding.Float));
+        var frames = new List<byte[]>();
+        for (var offset = 0; offset < input.Length; offset += 137)
+            converter.Convert(input.AsSpan(offset, Math.Min(137, input.Length - offset)), frames.Add);
+        var samples = frames.SelectMany(frame => Enumerable.Range(0, 320).Select(index =>
+            BinaryPrimitives.ReadInt16LittleEndian(frame.AsSpan(index * 2)) / 32768d)).ToArray();
+        Assert.HasCount(50, frames);
+        Assert.AreEqual(0.25, samples.Max(), 0.00001);
+        Assert.AreEqual(0.25 / Math.Sqrt(2), Math.Sqrt(samples.Select(sample => sample * sample).Average()), 0.00002);
+    }
+
+    [TestMethod]
+    public async Task DiagnosticRecordingOwnsCaptureAndClearsBothStreams()
+    {
+        var input = new Input();
+        await using var capture = new MicrophoneCaptureService(new Devices(), _ => input);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var finish = new CancellationTokenSource();
+        await capture.ConfigureAsync(new(true));
+        var work = capture.RecordAsync(finish.Token, deadline.Token);
+        while (capture.Status.State != AudioCaptureState.Capturing) await Task.Delay(10, deadline.Token);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => capture.RecordAsync(default, deadline.Token));
+        await using var competing = capture.ReadFramesAsync(deadline.Token).GetAsyncEnumerator();
+        Assert.IsFalse(await competing.MoveNextAsync());
+        var bytes = Enumerable.Repeat((byte)42, 640).ToArray();
+        input.Emit(bytes[..137]);
+        input.Emit(bytes[137..]);
+        while (capture.Status.Metrics?.ConsumedFrames != 1) await Task.Delay(10, deadline.Token);
+        finish.Cancel();
+        using var recording = await work;
+        Assert.AreEqual(AudioCaptureState.Stopped, capture.Status.State);
+        var original = recording.Original;
+        var normalized = recording.Normalized;
+        CollectionAssert.AreEqual(bytes, original.ToArray());
+        CollectionAssert.AreEqual(bytes, normalized.ToArray());
+        recording.Dispose();
+        Assert.IsTrue(original.Span.IndexOfAnyExcept((byte)0) < 0);
+        Assert.IsTrue(normalized.Span.IndexOfAnyExcept((byte)0) < 0);
+    }
+
+    [TestMethod]
+    public async Task DiagnosticCaptureRespectsMuteAndDiscardsOnCancellation()
+    {
+        var input = new Input();
+        await using var capture = new MicrophoneCaptureService(new Devices(), _ => input);
+        await capture.ConfigureAsync(new(true, true));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => capture.RecordAsync(default, default));
+        Assert.AreEqual(0, input.Starts);
+        await capture.ConfigureAsync(new(true));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var cancel = new CancellationTokenSource();
+        var work = capture.RecordAsync(default, cancel.Token);
+        while (capture.Status.State != AudioCaptureState.Capturing) await Task.Delay(10, deadline.Token);
+        cancel.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => work);
+        Assert.AreEqual(AudioCaptureState.Stopped, capture.Status.State);
+        Assert.IsTrue(input.Disposed);
+    }
+
+    [TestMethod]
     public async Task SessionCopiesNativeBufferAndEndsOldReaderOnStop()
     {
         var devices = new Devices();

@@ -22,7 +22,7 @@ public sealed partial class MicrophoneSettingsViewModel
     [ObservableProperty] private string _speechModelStatus = "Voice model has not been checked.";
     [ObservableProperty] private string _speechOutputStatus = "Speech output inactive.";
 
-    public bool CanConfigureSpeech => _speechLoaded && _speechStop is null;
+    public bool CanConfigureSpeech => _speechLoaded && _speechStop is null && _diagnosticCancel is null;
 
     partial void OnSpeechEnabledChanged(bool value) => UpdateAvailability();
     partial void OnSpeechTextChanged(string value) => TestVoiceCommand.NotifyCanExecuteChanged();

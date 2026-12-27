@@ -68,7 +68,8 @@ public sealed partial class MicrophoneSettingsViewModel
     [RelayCommand]
     private async Task SaveSpeakerPreferenceAsync()
     {
-        if (_speakerSettings is null || _visibility is not { } lifetime || _speakerSaving || _speakerStop is not null) return;
+        if (_speakerSettings is null || _visibility is not { } lifetime || _speakerSaving || _speakerStop is not null ||
+            _diagnosticCancel is not null) return;
         _productionVoice?.RequestStop();
         var token = lifetime.Token;
         _speakerSaving = true;
