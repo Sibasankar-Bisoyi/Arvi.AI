@@ -4,6 +4,8 @@ Arvi.AI is an offline Windows desktop assistant. Version **0.1.0** includes the 
 
 The desktop uses WPF, C#, CommunityToolkit.Mvvm, the .NET Generic Host, and Serilog. Install a .NET SDK that supports .NET 10 and the Windows Desktop Runtime. Visual Studio is optional.
 
+See the [complete Windows setup guide](SETUP.md) for prerequisites, local model downloads, build instructions, and first-run checks.
+
 ```powershell
 dotnet restore Arvi.AI.slnx
 dotnet build Arvi.AI.slnx -c Release
