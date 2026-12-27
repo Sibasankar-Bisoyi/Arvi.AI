@@ -2,10 +2,12 @@ using Arvi.Application.Abstractions.Audio;
 using Arvi.Application.Models.Settings;
 using Arvi.Domain.Audio;
 
+using Microsoft.Extensions.Logging;
+
 namespace Arvi.Application.Services.Voice;
 
 // Explicit tests use the existing capture service. Callbacks run on the worker and must return promptly.
-public sealed class VoiceDetectionSession(IMicrophoneCaptureService capture, IVoiceDetectionModels models)
+public sealed class VoiceDetectionSession(IMicrophoneCaptureService capture, IVoiceDetectionModels models, ILogger<VoiceDetectionSession>? logger = null)
 {
     private int _running;
 
@@ -101,7 +103,11 @@ public sealed class VoiceDetectionSession(IMicrophoneCaptureService capture, IVo
                     try { next = await pending.WaitAsync(remaining, time, token).ConfigureAwait(false); }
                     catch (TimeoutException) { continue; }
                     pending = null;
-                    token.ThrowIfCancellationRequested();
+                    if (token.IsCancellationRequested)
+                    {
+                        status(new(VoiceDetectionState.Cancelled, "Voice detection stopped."));
+                        return;
+                    }
                     if (!next)
                     {
                         status(new(VoiceDetectionState.Faulted, capture.Status.Error ?? "The microphone session ended."));
@@ -160,7 +166,10 @@ public sealed class VoiceDetectionSession(IMicrophoneCaptureService capture, IVo
                 if (pending is not null)
                 {
                     try { await pending.ConfigureAwait(false); }
-                    catch (OperationCanceledException) { }
+                    catch (OperationCanceledException error) when (error.CancellationToken == lifetime.Token)
+                    {
+                        logger?.LogDebug(187, "Voice detector drained a cancelled audio read during capture cleanup");
+                    }
                 }
                 segmenter.Reset();
                 wakeTail.Clear();
@@ -168,8 +177,11 @@ public sealed class VoiceDetectionSession(IMicrophoneCaptureService capture, IVo
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         { status(new(VoiceDetectionState.Cancelled, "Voice detection stopped.")); }
-        catch (Exception)
-        { status(new(VoiceDetectionState.Faulted, "Voice detection could not continue. Check the local models and microphone.")); }
+        catch (Exception error)
+        {
+            logger?.LogWarning(188, "Voice detection failed with code {FailureCode}", error.HResult);
+            status(new(VoiceDetectionState.Faulted, "Voice detection could not continue. Check the local models and microphone."));
+        }
         finally
         {
             try { if (ownsCapture) await capture.StopAsync().ConfigureAwait(false); }

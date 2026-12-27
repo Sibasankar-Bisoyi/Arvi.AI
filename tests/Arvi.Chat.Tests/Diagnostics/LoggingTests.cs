@@ -33,6 +33,10 @@ public sealed class LoggingTests
         log.Logger.Warning("unregistered {Text}", "no message payload");
         log.Logger.ForContext("EventId", 145).ForContext("GeneratedTokens", 27)
             .ForContext("Thinking", "private reasoning").Information("discard this message");
+        log.Logger.ForContext("EventId", 186).ForContext("Origin", "SpeechHandoff")
+            .ForContext("VoiceSession", Guid.NewGuid()).ForContext("Transcript", secret).Information("discard this message");
+        log.Logger.ForContext("EventId", 190).ForContext("Origin", "private invalid reason")
+            .ForContext("CaptureSession", Guid.NewGuid()).Information("discard this message");
         log.Dispose();
 
         var contents = File.ReadAllText(Directory.GetFiles(log.DirectoryPath, "*.log").Single());
@@ -44,8 +48,11 @@ public sealed class LoggingTests
         StringAssert.Contains(contents, "\"GeneratedTokens\":27");
         StringAssert.Contains(contents, "\"DurationMs\":42");
         StringAssert.Contains(contents, "\"Session\":");
+        StringAssert.Contains(contents, "\"Origin\":\"SpeechHandoff\"");
+        StringAssert.Contains(contents, "\"VoiceSession\":");
+        StringAssert.Contains(contents, "\"CaptureSession\":");
         foreach (var privateText in new[] { "arbitrary startup text", "FORGED", "Alice", "token-bearer", "private nested", "private password",
-                                          "my private conversation", "private assistant response", "private reasoning", "no message payload", "Microsoft.Sensitive" })
+                                          "private invalid reason", "my private conversation", "private assistant response", "private reasoning", "no message payload", "Microsoft.Sensitive" })
             Assert.IsFalse(contents.Contains(privateText, StringComparison.Ordinal), privateText);
     }
 

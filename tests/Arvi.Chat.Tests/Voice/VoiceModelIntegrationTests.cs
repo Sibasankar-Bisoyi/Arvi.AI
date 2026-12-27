@@ -142,8 +142,8 @@ public sealed class VoiceModelIntegrationTests
                 : ReadFixture(file);
             foreach (var frame in frames)
             {
-                token.ThrowIfCancellationRequested();
                 await Task.Yield();
+                if (token.IsCancellationRequested) yield break;
                 yield return frame;
             }
         }

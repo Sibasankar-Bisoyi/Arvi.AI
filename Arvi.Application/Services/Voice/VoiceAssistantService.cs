@@ -4,6 +4,7 @@ using Arvi.Application.Abstractions.Audio;
 using Arvi.Application.Interfaces;
 using Arvi.Application.Models.Settings;
 using Arvi.Domain.Audio;
+using Microsoft.Extensions.Logging;
 
 namespace Arvi.Application.Services.Voice;
 
@@ -31,18 +32,33 @@ public sealed class VoiceAssistantService(VoiceDetectionSession detector, IVoice
     IMicrophoneCaptureService capture, IAudioDeviceService devices, MicrophonePreferenceStore microphone,
     VoicePreferenceStore wake, IUserSettingsRepository settings, ISpeakerVerificationService speaker,
     ISpeechToTextService transcription, SpeechOutputPreferenceStore outputSettings,
-    ITextToSpeechService synthesis, IAudioPlaybackService playback)
+    ITextToSpeechService synthesis, IAudioPlaybackService playback, ILogger<VoiceAssistantService>? logger = null)
 {
     private readonly object _gate = new();
     private CancellationTokenSource? _session;
     private CancellationTokenSource? _interaction;
+    private Guid _sessionId;
     public bool Running { get { lock (_gate) return _session is not null; } }
 
-    public void RequestStop() { lock (_gate) _session?.Cancel(); }
+    public void RequestStop(string origin = "ExplicitStop")
+    {
+        lock (_gate)
+        {
+            if (_session is not { IsCancellationRequested: false } session) return;
+            logger?.LogInformation(180, "Voice session {VoiceSession} cancellation requested by {Origin}", _sessionId, origin);
+            session.Cancel();
+        }
+    }
     public void CancelInteraction()
     {
         // Readiness is part of the cancellable start even before an interaction exists.
-        lock (_gate) (_interaction ?? _session)?.Cancel();
+        lock (_gate)
+        {
+            if ((_interaction ?? _session) is not { IsCancellationRequested: false } target) return;
+            logger?.LogInformation(180, "Voice session {VoiceSession} cancellation requested by {Origin}",
+                _sessionId, _interaction is null ? "CancelReadiness" : "CancelInteraction");
+            target.Cancel();
+        }
     }
 
     // The chat callback owns admission, conversation targeting and persistence.
@@ -52,14 +68,22 @@ public sealed class VoiceAssistantService(VoiceDetectionSession detector, IVoice
         Action<VoiceAssistantStatus> status, CancellationToken token)
     {
         using var session = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var sessionId = Guid.NewGuid();
         lock (_gate)
         {
             if (_session is not null) throw new InvalidOperationException("Voice assistant is already running.");
             _session = session;
+            _sessionId = sessionId;
         }
         long sequence = 0;
-        void Publish(Guid id, VoiceAssistantState state, string message) =>
-            status(new(id, state, message, Interlocked.Increment(ref sequence)));
+        logger?.LogInformation(181, "Voice session {VoiceSession} created", sessionId);
+        void Publish(Guid id, VoiceAssistantState state, string message)
+        {
+            var revision = Interlocked.Increment(ref sequence);
+            logger?.LogInformation(182, "Voice session {VoiceSession} interaction {Interaction} sequence {Sequence} entered {State}",
+                sessionId, id, revision, (int)state);
+            status(new(id, state, message, revision));
+        }
 
         try
         {
@@ -120,7 +144,7 @@ public sealed class VoiceAssistantService(VoiceDetectionSession detector, IVoice
                 }
                 try
                 {
-                    var sample = await ListenAsync(preferences, verify, Report, current);
+                    var sample = await ListenAsync(preferences, verify, sessionId, id, Report, current);
                     current.ThrowIfCancellationRequested();
                     var warning = await RespondAsync(sample, verify, options, output, submit, Report, current);
                     Report(VoiceAssistantState.Cooldown, warning ?? "Waiting for audio to clear.");
@@ -131,22 +155,28 @@ public sealed class VoiceAssistantService(VoiceDetectionSession detector, IVoice
                 {
                     Report(VoiceAssistantState.Cancelling, "Voice interaction cancelled.");
                     if (!session.IsCancellationRequested)
+                    {
                         await Task.Delay(options.CooldownMs, session.Token);
+                        logger?.LogInformation(183, "Voice session {VoiceSession} recovered after interaction {Interaction} cancelled", sessionId, id);
+                    }
                 }
                 finally { lock (_gate) _interaction = null; }
             }
             session.Token.ThrowIfCancellationRequested();
         }
-        catch (Exception) when (session.IsCancellationRequested)
+        catch (OperationCanceledException) when (session.IsCancellationRequested)
         {
+            if (token.IsCancellationRequested)
+                logger?.LogInformation(184, "Voice session {VoiceSession} observed parent lifetime cancellation", sessionId);
             Publish(Guid.Empty, VoiceAssistantState.Disabled, "Voice listening stopped. Start explicitly to resume.");
         }
         catch (VoiceUnavailableException error)
         {
             Publish(Guid.Empty, VoiceAssistantState.Error, error.Message);
         }
-        catch (Exception) when (!session.IsCancellationRequested)
+        catch (Exception error)
         {
+            logger?.LogWarning(185, "Voice session {VoiceSession} failed with code {FailureCode}", sessionId, error.HResult);
             Publish(Guid.Empty, VoiceAssistantState.Error, "Voice mode stopped. Check microphone, models and local Ollama before restarting.");
         }
         finally
@@ -168,7 +198,7 @@ public sealed class VoiceAssistantService(VoiceDetectionSession detector, IVoice
                 : "The selected microphone is unavailable. Reconnect it or explicitly select another microphone in Settings.");
     }
 
-    private async Task<SpeechSegment> ListenAsync(VoiceDetectionPreferences preferences, bool verify,
+    private async Task<SpeechSegment> ListenAsync(VoiceDetectionPreferences preferences, bool verify, Guid sessionId, Guid id,
         Action<VoiceAssistantState, string> report, CancellationToken token)
     {
         using var listening = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -197,6 +227,8 @@ public sealed class VoiceAssistantService(VoiceDetectionSession detector, IVoice
         }, segment =>
         {
             sample = segment;
+            logger?.LogInformation(186, "Voice session {VoiceSession} interaction {Interaction} stopping capture for {Origin}",
+                sessionId, id, "SpeechHandoff");
             listening.Cancel();
         }, listening.Token);
         // Detection owns and stops capture before returning. The processing stages never consume microphone frames.

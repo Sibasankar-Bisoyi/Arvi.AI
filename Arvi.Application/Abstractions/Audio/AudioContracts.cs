@@ -15,7 +15,8 @@ public interface IMicrophoneCaptureService
     Task ConfigureAsync(MicrophonePreferences preferences, CancellationToken token = default);
     Task StartAsync(CancellationToken token = default);
     Task StopAsync();
-    // A single consumer drains the current session. The sequence ends when that session stops.
+    // A single consumer drains the current session. Reader cancellation ends enumeration. Capture has a separate lifetime.
+    // Inspect the reader token for caller cancellation and Status for the capture outcome.
     IAsyncEnumerable<AudioFrame> ReadFramesAsync(CancellationToken token = default);
 }
 

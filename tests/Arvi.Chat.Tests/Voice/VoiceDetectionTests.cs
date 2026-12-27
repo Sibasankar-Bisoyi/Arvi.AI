@@ -103,18 +103,21 @@ public sealed class VoiceDetectionTests
         var capture = new Capture();
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var timedOut = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var terminal = new TaskCompletionSource<VoiceDetectionState>(TaskCreationOptions.RunContinuationsAsynchronously);
         var session = new VoiceDetectionSession(capture, new Models());
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var work = session.RunAsync(new(true, InitialSpeechMs: 1000), value =>
         {
             if (value.State == VoiceDetectionState.WaitingForWakeWord) ready.TrySetResult();
             if (value.State == VoiceDetectionState.TimedOut) timedOut.TrySetResult();
+            if (value.State is VoiceDetectionState.Cancelled or VoiceDetectionState.Faulted) terminal.TrySetResult(value.State);
         }, _ => Assert.Fail("Silence should never produce a segment."), stop.Token);
         await ready.Task.WaitAsync(stop.Token);
         capture.Frames.Writer.TryWrite(Frame(1));
         await timedOut.Task.WaitAsync(stop.Token);
         stop.Cancel();
         await work.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(VoiceDetectionState.Cancelled, await terminal.Task.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.AreEqual(1, capture.Stops);
     }
 
@@ -155,7 +158,22 @@ public sealed class VoiceDetectionTests
             Status = new(AudioCaptureState.Stopped);
             return Task.CompletedTask;
         }
-        public IAsyncEnumerable<AudioFrame> ReadFramesAsync(CancellationToken token = default) => Frames.Reader.ReadAllAsync(token);
+        public async IAsyncEnumerable<AudioFrame> ReadFramesAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token = default)
+        {
+            await using var frames = Frames.Reader.ReadAllAsync(token).GetAsyncEnumerator();
+            while (true)
+            {
+                bool next;
+                try { next = await frames.MoveNextAsync(); }
+                catch (OperationCanceledException error) when (token.IsCancellationRequested && error.CancellationToken == token)
+                {
+                    yield break;
+                }
+                if (!next || token.IsCancellationRequested) yield break;
+                yield return frames.Current;
+            }
+        }
     }
 
     private sealed class Models : IVoiceDetectionModels

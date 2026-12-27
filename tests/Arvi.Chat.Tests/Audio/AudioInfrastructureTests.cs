@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using System.Collections.Concurrent;
 using System.Buffers.Binary;
 using Arvi.Application.Abstractions.Audio;
 using Arvi.Application.Interfaces;
@@ -152,6 +154,108 @@ public sealed class AudioInfrastructureTests
     }
 
     [TestMethod]
+    public async Task BlockedReadersCancelAndRearmAcrossOneHundredCaptureSessions()
+    {
+        var inputs = new List<Input>();
+        var logger = new CaptureLogger();
+        await using var capture = new MicrophoneCaptureService(new Devices(), _ =>
+        {
+            var input = new Input();
+            inputs.Add(input);
+            return input;
+        }, logger);
+        await capture.ConfigureAsync(new(true));
+        var deadline = TimeSpan.FromSeconds(5);
+        for (var index = 0; index < 100; index++)
+        {
+            using var parent = new CancellationTokenSource();
+            using var readerLifetime = new CancellationTokenSource();
+            await capture.StartAsync(parent.Token).WaitAsync(deadline);
+            Assert.AreEqual(AudioCaptureState.Capturing, capture.Status.State);
+            await using var reader = capture.ReadFramesAsync(readerLifetime.Token).GetAsyncEnumerator();
+            var waiting = reader.MoveNextAsync().AsTask();
+            Assert.IsFalse(waiting.IsCompleted);
+            switch (index % 3)
+            {
+                case 0:
+                    readerLifetime.Cancel();
+                    Assert.IsFalse(await waiting.WaitAsync(deadline));
+                    Assert.IsTrue(readerLifetime.IsCancellationRequested);
+                    Assert.AreEqual(AudioCaptureState.Capturing, capture.Status.State);
+                    await using (var replacement = capture.ReadFramesAsync().GetAsyncEnumerator())
+                    {
+                        var reading = replacement.MoveNextAsync().AsTask();
+                        inputs[^1].Emit(new byte[640]);
+                        Assert.IsTrue(await reading.WaitAsync(deadline));
+                    }
+                    break;
+                case 1:
+                    await capture.StopAsync().WaitAsync(deadline);
+                    Assert.IsFalse(await waiting.WaitAsync(deadline));
+                    break;
+                case 2:
+                    parent.Cancel();
+                    Assert.IsFalse(await waiting.WaitAsync(deadline));
+                    break;
+            }
+            await capture.StopAsync().WaitAsync(deadline);
+            Assert.IsTrue(inputs[^1].Disposed);
+        }
+        Assert.AreEqual(100, inputs.Count);
+        Assert.IsTrue(inputs.All(input => input.Starts == 1 && input.Disposed));
+        Assert.AreEqual(100, logger.Events.Count(id => id == 191));
+        Assert.AreEqual(100, logger.Events.Count(id => id == 193));
+        Assert.IsTrue(logger.Events.Contains(194));
+        Assert.IsTrue(logger.Events.Contains(195));
+    }
+
+    [TestMethod]
+    public async Task NativeCaptureFailureIsVisibleWhenTheReaderCompletes()
+    {
+        var input = new Input();
+        await using var capture = new MicrophoneCaptureService(new Devices(), _ => input);
+        await capture.ConfigureAsync(new(true));
+        await capture.StartAsync();
+        await using var reader = capture.ReadFramesAsync().GetAsyncEnumerator();
+        var waiting = reader.MoveNextAsync().AsTask();
+        input.End(new OperationCanceledException("Unexpected native cancellation"));
+        Assert.IsFalse(await waiting.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.AreEqual(AudioCaptureState.Faulted, capture.Status.State);
+        Assert.IsTrue(input.Disposed);
+    }
+
+    [TestMethod]
+    public async Task StaleEndpointCheckCannotCancelReplacementAndShutdownEndsItsReader()
+    {
+        var devices = new Devices();
+        var inputs = new List<Input>();
+        await using var capture = new MicrophoneCaptureService(devices, _ =>
+        {
+            var input = new Input();
+            inputs.Add(input);
+            return input;
+        });
+        await capture.ConfigureAsync(new(true, EndpointId: "saved"));
+        await capture.StartAsync();
+        var staleCheck = new TaskCompletionSource<IReadOnlyList<AudioDevice>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        devices.Inventory = staleCheck.Task;
+        devices.Update();
+        await capture.StopAsync();
+        await capture.StartAsync();
+        devices.Inventory = null;
+        staleCheck.SetResult([]);
+        devices.Update(new AudioDevice("saved", "Microphone", true, false), new AudioDevice("other", "Other", true, true));
+        await using var reader = capture.ReadFramesAsync().GetAsyncEnumerator();
+        var reading = reader.MoveNextAsync().AsTask();
+        inputs[^1].Emit(new byte[640]);
+        Assert.IsTrue(await reading.WaitAsync(TimeSpan.FromSeconds(5)));
+        var waiting = reader.MoveNextAsync().AsTask();
+        await capture.DisposeAsync();
+        Assert.IsFalse(await waiting.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.IsTrue(inputs.All(input => input.Disposed));
+    }
+
+    [TestMethod]
     public async Task DeviceLossDefaultChangesCancellationAndPermissionDenialAreSafe()
     {
         var devices = new Devices();
@@ -229,9 +333,10 @@ public sealed class AudioInfrastructureTests
     private sealed class Devices : IAudioDeviceService
     {
         private AudioDevice[] _devices = [new("saved", "Microphone", true, true)];
+        public Task<IReadOnlyList<AudioDevice>>? Inventory { get; set; }
         public event EventHandler? DevicesChanged;
         public Task<IReadOnlyList<AudioDevice>> ListAsync(CancellationToken token = default) =>
-            Task.FromResult<IReadOnlyList<AudioDevice>>(_devices);
+            Inventory ?? Task.FromResult<IReadOnlyList<AudioDevice>>(_devices);
         public void Update(params AudioDevice[] devices)
         {
             _devices = devices;
@@ -246,10 +351,20 @@ public sealed class AudioInfrastructureTests
         public bool Disposed { get; private set; }
         public int Starts { get; private set; }
         public event Action<byte[], int>? Data;
-        public event Action<Exception?>? Ended { add { } remove { } }
+        public event Action<Exception?>? Ended;
+        public void End(Exception error) => Ended?.Invoke(error);
         public void Emit(byte[] buffer) => Data?.Invoke(buffer, buffer.Length);
         public void Start() => Starts++;
         public void Dispose() => Disposed = true;
+    }
+
+    private sealed class CaptureLogger : ILogger<MicrophoneCaptureService>
+    {
+        public ConcurrentBag<int> Events { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Events.Add(id.Id);
     }
 
     private sealed class Settings : IUserSettingsRepository

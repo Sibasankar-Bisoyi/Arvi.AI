@@ -17,11 +17,11 @@ public partial class MainWindow : Window
         StateChanged += (_, _) =>
         {
             UpdateChromeInsets();
-            if (WindowState == WindowState.Minimized) voiceAssistant?.RequestStop();
+            if (WindowState == WindowState.Minimized) voiceAssistant?.RequestStop("WindowMinimized");
         };
         IsVisibleChanged += (_, _) =>
         {
-            if (!IsVisible) voiceAssistant?.RequestStop();
+            if (!IsVisible) voiceAssistant?.RequestStop("WindowHidden");
         };
         SizeChanged += (_, _) => UpdateChromeInsets();
         LocationChanged += (_, _) => UpdateChromeInsets();

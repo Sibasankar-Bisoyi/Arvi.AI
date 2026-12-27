@@ -266,7 +266,15 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         {
             await foreach (var _ in _capture.ReadFramesAsync(token).ConfigureAwait(false)) { }
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (_dispatcher.HasShutdownStarted) return;
+            await _dispatcher.InvokeAsync(() =>
+            {
+                if (!token.IsCancellationRequested)
+                    Notice = "Microphone input could not be read. Stop the test and check the selected device.";
+            });
+        }
     }
 
     private void UpdateCaptureStatus()

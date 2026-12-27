@@ -67,7 +67,14 @@ public sealed class LocalLogging : ILogEventSink, IDisposable
         [160] = "Settings notification failed", [165] = "Host built", [168] = "Logging configured",
         [169] = "Log maintenance finished", [171] = "Database initialization completed",
         [172] = "Database initialization unavailable", [173] = "Database management operation failed",
-        [158] = "Activation request rejected", [159] = "Activation connection failed"
+        [158] = "Activation request rejected", [159] = "Activation connection failed",
+        [180] = "Voice cancellation requested", [181] = "Voice session created", [182] = "Voice state changed",
+        [183] = "Voice session recovered", [184] = "Voice parent cancelled", [185] = "Voice session failed",
+        [186] = "Capture stopped for speech handoff", [187] = "Cancelled detector read drained",
+        [188] = "Voice detection failed", [190] = "Microphone cancellation requested", [191] = "Microphone capture started",
+        [192] = "Capture cancellation observed", [193] = "Microphone capture stopped and channels completed",
+        [194] = "Audio read ended by capture cancellation", [195] = "Audio read cancelled by reader",
+        [196] = "Endpoint check cancelled", [197] = "Endpoint check failed", [198] = "Windows audio endpoint notification"
     };
 
     public void Configure(LoggingSettings settings)
@@ -209,6 +216,24 @@ public sealed class LocalLogging : ILogEventSink, IDisposable
                     if (entry.Properties.TryGetValue(name, out var value) && value is ScalarValue { Value: int or long } scalar)
                         Add(name, scalar.Value!);
                 }
+            }
+            if (number is >= 180 and <= 198)
+            {
+                foreach (var name in new[] { "VoiceSession", "CaptureSession", "Interaction" })
+                    if (entry.Properties.TryGetValue(name, out var value) && value is ScalarValue { Value: Guid guid })
+                        Add(name, guid);
+                foreach (var name in new[] { "Sequence", "State", "FailureCode" })
+                    if (entry.Properties.TryGetValue(name, out var value) && value is ScalarValue { Value: int or long } scalar)
+                        Add(name, scalar.Value!);
+                if (entry.Properties.TryGetValue("Origin", out var origin) && origin is ScalarValue { Value: string reason } &&
+                    reason is "ExplicitStop" or "CancelReadiness" or "CancelInteraction" or "SpeechHandoff" or
+                        "PreferencesChanged" or "RestartCleanup" or "Shutdown" or "DeviceChanged" or
+                        "ParentCancellation" or "CaptureCancellation" or "CaptureEnded" or "WindowMinimized" or "WindowHidden")
+                    Add("Origin", reason);
+                if (entry.Properties.TryGetValue("NotificationType", out var notification) &&
+                    notification is ScalarValue { Value: string notificationKind } &&
+                    notificationKind is "StateChanged" or "Added" or "Removed" or "DefaultCaptureChanged" or "PropertyChanged")
+                    Add("NotificationType", notificationKind);
             }
             if (entry.Properties.TryGetValue("Operation", out var operation) && operation is ScalarValue { Value: Guid operationId })
                 Add("Operation", operationId);

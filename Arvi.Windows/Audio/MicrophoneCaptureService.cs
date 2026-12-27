@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using Arvi.Application.Abstractions.Audio;
 using Arvi.Application.Models.Settings;
 using Arvi.Domain.Audio;
+using Microsoft.Extensions.Logging;
 
 namespace Arvi.Windows.Audio;
 
@@ -11,18 +12,22 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
 {
     private readonly IAudioDeviceService _devices;
     private readonly Func<string?, IAudioInput> _open;
+    private readonly ILogger<MicrophoneCaptureService>? _logger;
     private readonly SemaphoreSlim _lifecycle = new(1);
     private MicrophonePreferences _preferences = new();
     private AudioCaptureStatus _status = new(AudioCaptureState.Disabled);
     private Session? _session;
     private bool _disposed;
 
-    public MicrophoneCaptureService(NAudioDeviceService devices) : this(devices, devices.Open) { }
+    public MicrophoneCaptureService(NAudioDeviceService devices, ILogger<MicrophoneCaptureService>? logger = null)
+        : this(devices, devices.Open, logger) { }
 
-    internal MicrophoneCaptureService(IAudioDeviceService devices, Func<string?, IAudioInput> open)
+    internal MicrophoneCaptureService(IAudioDeviceService devices, Func<string?, IAudioInput> open,
+        ILogger<MicrophoneCaptureService>? logger = null)
     {
         _devices = devices;
         _open = open;
+        _logger = logger;
         devices.DevicesChanged += DevicesChanged;
     }
 
@@ -51,7 +56,7 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_preferences == preferences) return;
             _preferences = preferences;
-            await StopCoreAsync().ConfigureAwait(false);
+            await StopCoreAsync("PreferencesChanged").ConfigureAwait(false);
         }
         finally { _lifecycle.Release(); }
     }
@@ -64,7 +69,7 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (!_preferences.Enabled || _preferences.Muted || _session is { Work.IsCompleted: false }) return;
-            await StopCoreAsync().ConfigureAwait(false);
+            await StopCoreAsync("RestartCleanup").ConfigureAwait(false);
             SetState(AudioCaptureState.Starting);
             var session = new Session(_preferences.EndpointId, token);
             Volatile.Write(ref _session, session);
@@ -78,23 +83,30 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
     public async Task StopAsync()
     {
         await _lifecycle.WaitAsync().ConfigureAwait(false);
-        try { if (!_disposed) await StopCoreAsync().ConfigureAwait(false); }
+        try { if (!_disposed) await StopCoreAsync("ExplicitStop").ConfigureAwait(false); }
         finally { _lifecycle.Release(); }
     }
 
-    private async Task StopCoreAsync()
+    private async Task StopCoreAsync(string reason)
     {
         if (_session is { } session)
         {
             if (!session.Work.IsCompleted) SetState(AudioCaptureState.Stopping);
-            session.Cancel.Cancel();
+            CancelCapture(session, reason);
             await session.Work.ConfigureAwait(false);
             var dropped = session.Dropped + session.Output.Dropped;
             Volatile.Write(ref _session, null);
-            session.Cancel.Dispose();
+            session.Retire();
             SetIdle(dropped);
         }
         else SetIdle(Status.DroppedFrames);
+    }
+
+    private void CancelCapture(Session session, string reason)
+    {
+        if (session.Token.IsCancellationRequested) return;
+        _logger?.LogInformation(190, "Microphone capture {CaptureSession} cancellation requested by {Origin}", session.Id, reason);
+        session.Cancel.Cancel();
     }
 
     private async Task CaptureAsync(Session session)
@@ -115,6 +127,7 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
                 input.Start();
                 token.ThrowIfCancellationRequested();
                 SetState(AudioCaptureState.Capturing);
+                _logger?.LogInformation(191, "Microphone capture {CaptureSession} started", session.Id);
                 session.Started.TrySetResult();
                 var expected = 0L;
                 var discontinuity = false;
@@ -147,19 +160,27 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
                 converter.Reset();
             }
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            _logger?.LogDebug(192, "Microphone capture {CaptureSession} observed capture token cancellation", session.Id);
+        }
         catch (Exception error) { failure = error; }
         finally
         {
             session.Raw.Writer.TryComplete();
             while (session.Raw.Reader.TryRead(out _)) { }
-            session.Output.Clear();
             if (session.DeviceLost)
                 SetState(AudioCaptureState.DeviceUnavailable, "The selected microphone changed or disconnected. Start a new test when it is available.");
             else if (token.IsCancellationRequested && Status.State != AudioCaptureState.Stopping)
                 SetIdle();
-            else if (failure is not null && !token.IsCancellationRequested)
+            else if (failure is not null)
                 ReportFailure(failure);
+            session.Output.Clear();
+            _logger?.LogInformation(193,
+                "Microphone capture {CaptureSession} stopped and audio channels completed. State {State}, origin {Origin}, failure code {FailureCode}",
+                session.Id, (int)Status.State, session.DeviceLost ? "DeviceChanged" :
+                    session.ParentToken.IsCancellationRequested ? "ParentCancellation" :
+                    token.IsCancellationRequested ? "CaptureCancellation" : "CaptureEnded", failure?.HResult);
             session.Started.TrySetResult();
         }
     }
@@ -189,8 +210,7 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
     {
         var session = Volatile.Read(ref _session);
         if (session is null) yield break;
-        if (Interlocked.CompareExchange(ref session.Consumer, 1, 0) != 0)
-            throw new InvalidOperationException("This microphone session already has a frame consumer.");
+        if (!session.TryAcquireReader()) yield break;
         try
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, session.Token);
@@ -201,18 +221,28 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
                 try { next = await frames.MoveNextAsync().ConfigureAwait(false); }
                 catch (OperationCanceledException) when (session.Token.IsCancellationRequested && !token.IsCancellationRequested)
                 {
+                    _logger?.LogDebug(194, "Audio reader for capture {CaptureSession} cancelled by capture", session.Id);
                     next = false;
                 }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    _logger?.LogDebug(195, "Audio reader for capture {CaptureSession} cancelled by reader token", session.Id);
+                    yield break;
+                }
+                if (token.IsCancellationRequested) yield break;
                 if (!next || !ReferenceEquals(session, Volatile.Read(ref _session)) || session.Token.IsCancellationRequested)
                 {
-                    if (session.DeviceLost)
-                        await session.Work.WaitAsync(token).ConfigureAwait(false);
+                    try { await session.Work.WaitAsync(token).ConfigureAwait(false); }
+                    catch (OperationCanceledException error) when (token.IsCancellationRequested && error.CancellationToken == token)
+                    {
+                        _logger?.LogDebug(195, "Audio reader for capture {CaptureSession} cancelled while closing", session.Id);
+                    }
                     yield break;
                 }
                 yield return frames.Current;
             }
         }
-        finally { Volatile.Write(ref session.Consumer, 0); }
+        finally { session.ReleaseReader(); }
     }
 
     private void DevicesChanged(object? sender, EventArgs args)
@@ -239,14 +269,18 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
                 if (devices.Any(device => device.Available && device.Id == endpoint &&
                     (session.RequestedId is not null || device.IsDefault))) return;
                 session.DeviceLost = true;
-                session.Cancel.Cancel();
+                CancelCapture(session, "DeviceChanged");
             }
             finally { _lifecycle.Release(); }
         }
-        catch (Exception) when (session.Token.IsCancellationRequested) { }
-        catch (Exception)
+        catch (OperationCanceledException) when (session.Token.IsCancellationRequested)
         {
-            // An inventory error is not proof that the current endpoint disconnected.
+            _logger?.LogDebug(196, "Endpoint check for capture {CaptureSession} cancelled", session.Id);
+        }
+        catch (Exception error)
+        {
+            _logger?.LogWarning(197, "Endpoint check for capture {CaptureSession} failed with code {FailureCode}",
+                session.Id, error.HResult);
         }
         finally
         {
@@ -265,7 +299,7 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
             _disposed = true;
             _devices.DevicesChanged -= DevicesChanged;
             _preferences = new();
-            await StopCoreAsync().ConfigureAwait(false);
+            await StopCoreAsync("Shutdown").ConfigureAwait(false);
         }
         finally { _lifecycle.Release(); }
     }
@@ -277,6 +311,7 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
         public Session(string? requestedId, CancellationToken token)
         {
             RequestedId = requestedId;
+            ParentToken = token;
             Cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
             Token = Cancel.Token;
             Raw = Channel.CreateBounded<(long, byte[])>(
@@ -292,7 +327,40 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
         public volatile bool DeviceLost;
         public int Checking;
         public int DeviceRevision;
-        public int Consumer;
+        public Guid Id { get; } = Guid.NewGuid();
+        public CancellationToken ParentToken { get; }
+        private readonly object _readerGate = new();
+        private bool _readerActive;
+        private bool _retired;
+
+        public bool TryAcquireReader()
+        {
+            lock (_readerGate)
+            {
+                if (_retired) return false;
+                if (_readerActive)
+                    throw new InvalidOperationException("This microphone session already has a frame consumer.");
+                return _readerActive = true;
+            }
+        }
+
+        public void ReleaseReader()
+        {
+            lock (_readerGate)
+            {
+                _readerActive = false;
+                if (_retired) Cancel.Dispose();
+            }
+        }
+
+        public void Retire()
+        {
+            lock (_readerGate)
+            {
+                _retired = true;
+                if (!_readerActive) Cancel.Dispose();
+            }
+        }
         public double Peak;
         private long _sequence;
         private long _dropped;
@@ -302,7 +370,7 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
 
         public void Enqueue(byte[] buffer, int count)
         {
-            if (Cancel.IsCancellationRequested || count <= 0) return;
+            if (Token.IsCancellationRequested || count <= 0) return;
             var sequence = _sequence++;
             if (count > 256 * 1024 || count > buffer.Length)
             {

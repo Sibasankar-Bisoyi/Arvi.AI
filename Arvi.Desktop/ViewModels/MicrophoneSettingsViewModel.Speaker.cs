@@ -149,8 +149,10 @@ public sealed partial class MicrophoneSettingsViewModel
             using var capture = CancellationTokenSource.CreateLinkedTokenSource(token);
             capture.CancelAfter(TimeSpan.FromSeconds(30));
             SpeechSegment? sample = null;
+            string? captureFailure = null;
             await _voiceSession!.RunAsync(_voicePreferences with { Enabled = true }, update =>
             {
+                if (update.State == VoiceDetectionState.Faulted) captureFailure = update.Message;
                 if (update.State != VoiceDetectionState.CollectingSpeech) return;
                 _ = _dispatcher.InvokeAsync(() =>
                 {
@@ -162,6 +164,7 @@ public sealed partial class MicrophoneSettingsViewModel
                 capture.Cancel();
             }, capture.Token);
             token.ThrowIfCancellationRequested();
+            if (captureFailure is not null) throw new InvalidOperationException(captureFailure);
             if (sample is null) continue;
             if (index is null || SpeakerVerificationService.IsUsable(sample, 96000, 160000))
             {

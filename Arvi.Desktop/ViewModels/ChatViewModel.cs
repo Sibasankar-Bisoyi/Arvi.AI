@@ -743,7 +743,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
             return;
 
         _disposed = true;
-        _voiceAssistant?.RequestStop();
+        _voiceAssistant?.RequestStop("Shutdown");
         _settings.SettingsChanged -= SettingsChanged;
         if (_runtime is not null) _runtime.Changed -= RuntimeChanged;
         if (_inferencePreferences is not null) _inferencePreferences.DefaultChanged -= ApplySavedDefault;

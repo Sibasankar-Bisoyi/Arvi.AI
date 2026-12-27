@@ -5,6 +5,8 @@ using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Wave;
 
+using Microsoft.Extensions.Logging;
+
 namespace Arvi.Windows.Audio;
 
 internal interface IAudioInput : IDisposable
@@ -24,7 +26,12 @@ public sealed class NAudioDeviceService : IAudioDeviceService, IDisposable
     private bool _disposed;
     public event EventHandler? DevicesChanged;
 
-    public NAudioDeviceService() => _notifications = new(() => DevicesChanged?.Invoke(this, EventArgs.Empty));
+    public NAudioDeviceService(ILogger<NAudioDeviceService>? logger = null) =>
+        _notifications = new(kind =>
+        {
+            logger?.LogDebug(198, "Windows audio endpoint notification {NotificationType}", kind);
+            DevicesChanged?.Invoke(this, EventArgs.Empty);
+        });
 
     private MMDeviceEnumerator GetEnumerator()
     {
@@ -96,16 +103,16 @@ public sealed class NAudioDeviceService : IAudioDeviceService, IDisposable
         }
     }
 
-    private sealed class Notifications(Action changed) : IMMNotificationClient
+    private sealed class Notifications(Action<string> changed) : IMMNotificationClient
     {
-        public void OnDeviceStateChanged(string deviceId, DeviceState newState) => changed();
-        public void OnDeviceAdded(string deviceId) => changed();
-        public void OnDeviceRemoved(string deviceId) => changed();
+        public void OnDeviceStateChanged(string deviceId, DeviceState newState) => changed("StateChanged");
+        public void OnDeviceAdded(string deviceId) => changed("Added");
+        public void OnDeviceRemoved(string deviceId) => changed("Removed");
         public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId)
         {
-            if (flow == DataFlow.Capture && role == Role.Multimedia) changed();
+            if (flow == DataFlow.Capture && role == Role.Multimedia) changed("DefaultCaptureChanged");
         }
-        public void OnPropertyValueChanged(string deviceId, PropertyKey key) => changed();
+        public void OnPropertyValueChanged(string deviceId, PropertyKey key) => changed("PropertyChanged");
     }
 
     private sealed class Input : IAudioInput
