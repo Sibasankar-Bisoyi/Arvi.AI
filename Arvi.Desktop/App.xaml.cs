@@ -8,6 +8,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Arvi.Application.Abstractions.Audio;
 using Arvi.Windows.Audio;
+using Arvi.AI.Voice;
+using Arvi.Application.Services.Voice;
 using Arvi.AI;
 using Arvi.AI.Health;
 using Arvi.AI.Ollama;
@@ -76,6 +78,10 @@ public partial class App : System.Windows.Application
                 services.AddSingleton<IMicrophoneCaptureService, MicrophoneCaptureService>();
                 services.AddSingleton<MicrophonePreferenceStore>();
                 services.AddSingleton<MicrophoneSettingsViewModel>();
+                services.AddSingleton<IVoiceDetectionModels, SherpaVoiceDetectionModels>();
+                services.AddSingleton<VoiceDetectionSession>();
+                services.AddSingleton<ISpeechToTextService, SherpaSpeechToTextService>();
+                services.AddSingleton<VoicePreferenceStore>();
                 services.AddSingleton<ErrorDialogService>();
                 services.AddSingleton<GlobalExceptionHandler>();
                 services.AddSingleton<SettingsValidator>();
@@ -302,6 +308,7 @@ public partial class App : System.Windows.Application
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 try
                 {
+                    await ObserveShutdownAsync(host.Services.GetRequiredService<MicrophoneSettingsViewModel>().StopVoiceAsync(), timeout.Token, 0);
                     await ObserveShutdownAsync(host.Services.GetRequiredService<IMicrophoneCaptureService>().StopAsync(), timeout.Token, 0);
                     await ObserveShutdownAsync(host.Services.GetRequiredService<IInferenceScheduler>().StopAsync(), timeout.Token, 0);
                     await ObserveShutdownAsync(host.Services.GetRequiredService<LLMHealthService>().StopAsync(), timeout.Token, 0);

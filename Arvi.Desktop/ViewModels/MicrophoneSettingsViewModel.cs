@@ -2,6 +2,7 @@ using System.Windows.Threading;
 using Arvi.Application.Abstractions.Audio;
 using Arvi.Application.Models.Settings;
 using Arvi.Application.Services;
+using Arvi.Application.Services.Voice;
 using Arvi.Domain.Audio;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -34,11 +35,17 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
     [ObservableProperty] private long _droppedFrames;
     [ObservableProperty] private int _bufferedFrames;
 
-    public MicrophoneSettingsViewModel(IAudioDeviceService devices, IMicrophoneCaptureService capture, MicrophonePreferenceStore store)
+    public MicrophoneSettingsViewModel(IAudioDeviceService devices, IMicrophoneCaptureService capture, MicrophonePreferenceStore store,
+        IVoiceDetectionModels? voiceModels = null, VoiceDetectionSession? voiceSession = null,
+        VoicePreferenceStore? voiceStore = null, ISpeechToTextService? speechToText = null)
     {
         _devices = devices;
         _capture = capture;
         _store = store;
+        _voiceModels = voiceModels;
+        _voiceSession = voiceSession;
+        _voiceStore = voiceStore;
+        _speechToText = speechToText;
         _meter.Tick += (_, _) => UpdateCaptureStatus();
     }
 
@@ -86,6 +93,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
             _loaded = true;
             NotifyPreferences();
             await RefreshDevicesAsync();
+            await LoadVoiceAsync(token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception) { if (!token.IsCancellationRequested) Notice = "Microphone preferences could not be loaded."; }
@@ -104,6 +112,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         lifetime.Cancel();
         lifetime.Dispose();
         _meter.Stop();
+        await StopVoiceAsync();
         await _capture.StopAsync();
         UpdateCaptureStatus();
     }
@@ -118,6 +127,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         NotifyPreferences();
         try
         {
+            await StopVoiceAsync();
             await _capture.ConfigureAsync(value, token);
             await _store.SaveAsync(value, token);
             if (!token.IsCancellationRequested)
@@ -200,7 +210,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         }
     }
 
-    private bool CanTest() => TestRunning || (CanEdit && _canPersist && AccessEnabled && !Muted && SelectedDevice is { Available: true });
+    private bool CanTest() => !VoiceRunning && (TestRunning || (CanEdit && _canPersist && AccessEnabled && !Muted && SelectedDevice is { Available: true }));
 
     [RelayCommand(CanExecute = nameof(CanTest), AllowConcurrentExecutions = true)]
     private async Task ToggleTestAsync()
@@ -241,13 +251,13 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         {
             AudioCaptureState.Disabled => "Microphone access is off.",
             AudioCaptureState.Muted => "Microphone muted.",
-            AudioCaptureState.Starting => "Starting microphone…",
+            AudioCaptureState.Starting => "Starting microphoneâ€¦",
             AudioCaptureState.Capturing => "Microphone active.",
-            AudioCaptureState.Stopping => "Stopping microphone…",
+            AudioCaptureState.Stopping => "Stopping microphoneâ€¦",
             _ when SelectedDevice is not { Available: true } => "The selected microphone is unavailable.",
             _ => "Microphone inactive."
         };
-        if (!TestRunning) _meter.Stop();
+        if (!TestRunning && !VoiceRunning) _meter.Stop();
         UpdateAvailability();
     }
 
@@ -257,5 +267,10 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         OnPropertyChanged(nameof(TestRunning));
         OnPropertyChanged(nameof(TestLabel));
         ToggleTestCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanEditVoice));
+        OnPropertyChanged(nameof(VoiceRunning));
+        StartVoiceCommand.NotifyCanExecuteChanged();
+        TestSpeechRecognitionCommand.NotifyCanExecuteChanged();
+        StopVoiceCommand.NotifyCanExecuteChanged();
     }
 }
