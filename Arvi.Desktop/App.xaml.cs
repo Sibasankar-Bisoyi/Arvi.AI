@@ -88,6 +88,8 @@ public partial class App : System.Windows.Application
                 services.AddSingleton<IVoiceProfileStore, DpapiVoiceProfileStore>();
                 services.AddSingleton<ISpeakerVerificationService, SpeakerVerificationService>();
                 services.AddSingleton<VoicePreferenceStore>();
+                services.AddSingleton<VoiceAssistantService>();
+                services.AddSingleton<VoiceAssistantPreferenceStore>();
                 services.AddSingleton<ErrorDialogService>();
                 services.AddSingleton<GlobalExceptionHandler>();
                 services.AddSingleton<SettingsValidator>();
@@ -317,6 +319,7 @@ public partial class App : System.Windows.Application
                     await ObserveShutdownAsync(host.Services.GetRequiredService<MicrophoneSettingsViewModel>().StopVoiceAsync(), timeout.Token, 0);
                     await ObserveShutdownAsync(host.Services.GetRequiredService<MicrophoneSettingsViewModel>().StopSpeechOutputAsync(), timeout.Token, 0);
                     await ObserveShutdownAsync(host.Services.GetRequiredService<MicrophoneSettingsViewModel>().StopSpeakerAsync(), timeout.Token, 0);
+                    await ObserveShutdownAsync(host.Services.GetRequiredService<ChatViewModel>().StopVoiceAssistantAsync(), timeout.Token, 0);
                     await ObserveShutdownAsync(host.Services.GetRequiredService<IMicrophoneCaptureService>().StopAsync(), timeout.Token, 0);
                     await ObserveShutdownAsync(host.Services.GetRequiredService<IInferenceScheduler>().StopAsync(), timeout.Token, 0);
                     await ObserveShutdownAsync(host.Services.GetRequiredService<LLMHealthService>().StopAsync(), timeout.Token, 0);

@@ -96,6 +96,21 @@
                     <TextBlock Text="{Binding RuntimeStatus}" Style="{StaticResource SecondaryTextStyle}" TextTrimming="CharacterEllipsis"/>
                     <TextBlock Text="{Binding ConversationTitle}" FontSize="20" FontWeight="SemiBold"
                            TextTrimming="CharacterEllipsis"/>
+                    <Expander Header="Voice assistant" Margin="0,6,0,0">
+                        <StackPanel>
+                            <WrapPanel>
+                                <CheckBox Content="Enable voice mode" IsChecked="{Binding VoiceModeEnabled}" Margin="0,0,12,4"/>
+                                <CheckBox Content="Speak replies" IsChecked="{Binding VoiceSpokenResponses}" Margin="0,0,12,4"/>
+                            </WrapPanel>
+                            <WrapPanel>
+                                <Button Content="_Start listening" Command="{Binding StartVoiceAssistantCommand}" Style="{StaticResource ChatButtonStyle}" Margin="0,0,6,4"/>
+                                <Button Content="Stop _listening" Command="{Binding StopVoiceAssistantCommand}" Style="{StaticResource ChatButtonStyle}" Margin="0,0,6,4"/>
+                                <Button Content="_Cancel interaction" Command="{Binding CancelVoiceInteractionCommand}" Style="{StaticResource ChatButtonStyle}" Margin="0,0,6,4"/>
+                                <Button Content="Save voice preferences" Command="{Binding SaveVoiceAssistantCommand}" Style="{StaticResource ChatButtonStyle}" Margin="0,0,6,4"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Expander>
+                    <TextBlock Text="{Binding VoiceAssistantStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                     </StackPanel>
                 </DockPanel>
             </Border>

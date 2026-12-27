@@ -85,6 +85,7 @@ public sealed partial class MicrophoneSettingsViewModel
     private async Task SaveVoiceAsync(VoiceDetectionPreferences preferences)
     {
         if (!CanEditVoice || !preferences.IsValid || _voiceStore is null || _visibility is not { } lifetime) return;
+        _productionVoice?.RequestStop();
         var token = lifetime.Token;
         _voiceSaving = true;
         NotifyVoicePreferences();

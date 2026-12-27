@@ -1,6 +1,7 @@
 <UserControl x:Class="Arvi.Desktop.Controls.AIOrb"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Name="Orb">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:Arvi.Desktop.Controls" x:Name="Orb">
 
     <UserControl.Resources>
         <Storyboard x:Key="IdlePulse" Timeline.DesiredFrameRate="24" AutoReverse="True" RepeatBehavior="Forever" Duration="0:0:2.8">
@@ -39,8 +40,30 @@
                          Stroke="{DynamicResource OrbRingBrush}"/>
                 <Ellipse Width="163" Height="163" StrokeThickness="1" Opacity="0.44"
                          Stroke="{DynamicResource OrbRingBrush}"/>
-                <Ellipse Width="143" Height="143" StrokeThickness="1.5"
-                         Stroke="{DynamicResource OrbRingBrush}" Fill="{DynamicResource OrbBodyBrush}"/>
+                <Ellipse Width="143" Height="143" StrokeThickness="2" Fill="{DynamicResource OrbBodyBrush}">
+                    <Ellipse.Style>
+                        <Style TargetType="Ellipse">
+                            <Setter Property="Stroke" Value="{DynamicResource OrbRingBrush}"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding State, ElementName=Orb}" Value="{x:Static local:AIOrbState.Listening}">
+                                    <Setter Property="Stroke" Value="#438DFF"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding State, ElementName=Orb}" Value="{x:Static local:AIOrbState.Verifying}">
+                                    <Setter Property="Stroke" Value="#19AFC1"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding State, ElementName=Orb}" Value="{x:Static local:AIOrbState.Transcribing}">
+                                    <Setter Property="Stroke" Value="#A478EA"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding State, ElementName=Orb}" Value="{x:Static local:AIOrbState.Speaking}">
+                                    <Setter Property="Stroke" Value="#49B884"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding State, ElementName=Orb}" Value="{x:Static local:AIOrbState.Error}">
+                                    <Setter Property="Stroke" Value="#E45959"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Ellipse.Style>
+                </Ellipse>
                 <Ellipse Width="130" Height="130" StrokeThickness="1" Opacity="0.44"
                          Stroke="{DynamicResource OrbInnerRingBrush}"/>
                 <Ellipse Width="109" Height="109" StrokeThickness="1" Opacity="0.24"
@@ -56,6 +79,6 @@
 
         <TextBlock Grid.Row="1" HorizontalAlignment="Center" Margin="0,0,0,4"
                    FontWeight="SemiBold" Style="{StaticResource SecondaryTextStyle}"
-                   Text="{Binding State, ElementName=Orb}"/>
+                   Text="{Binding State, ElementName=Orb}" AutomationProperties.LiveSetting="Polite"/>
     </Grid>
 </UserControl>

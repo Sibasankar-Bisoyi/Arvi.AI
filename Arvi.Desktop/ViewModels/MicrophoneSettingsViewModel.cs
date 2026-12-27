@@ -25,6 +25,11 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
     private bool _refreshing;
     private bool _refreshPending;
     private bool _canPersist;
+    private readonly VoiceAssistantService? _productionVoice;
+
+    internal bool VoiceDiagnosticsBusy => _saving || _voiceSaving || _speakerSaving || VoiceRunning || TestRunning ||
+        _speechStop is not null || _speakerStop is not null;
+    internal void RefreshVoiceOwnership() => UpdateAvailability();
 
     public sealed record DeviceOption(string? Id, string Name, bool Available);
 
@@ -40,7 +45,8 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         IVoiceDetectionModels? voiceModels = null, VoiceDetectionSession? voiceSession = null,
         VoicePreferenceStore? voiceStore = null, ISpeechToTextService? speechToText = null,
         ITextToSpeechService? synthesis = null, IAudioPlaybackService? playback = null, SpeechOutputPreferenceStore? speechStore = null,
-        ISpeakerVerificationService? speaker = null, IUserSettingsRepository? speakerSettings = null)
+        ISpeakerVerificationService? speaker = null, IUserSettingsRepository? speakerSettings = null,
+        VoiceAssistantService? productionVoice = null)
     {
         _devices = devices;
         _capture = capture;
@@ -54,6 +60,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         _speechStore = speechStore;
         _speaker = speaker;
         _speakerSettings = speakerSettings;
+        _productionVoice = productionVoice;
         _meter.Tick += (_, _) => UpdateCaptureStatus();
     }
 
@@ -95,7 +102,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
             var preferences = await _store.LoadAsync(token);
             if (token.IsCancellationRequested) return;
             _preferences = preferences;
-            await _capture.ConfigureAsync(preferences, token);
+            if (_productionVoice?.Running != true) await _capture.ConfigureAsync(preferences, token);
             if (token.IsCancellationRequested) return;
             _canPersist = true;
             _loaded = true;
@@ -125,13 +132,14 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         await StopVoiceAsync();
         await StopSpeechOutputAsync();
         await StopSpeakerAsync();
-        await _capture.StopAsync();
+        if (_productionVoice?.Running != true) await _capture.StopAsync();
         UpdateCaptureStatus();
     }
 
     private async Task ApplyAsync(MicrophonePreferences value)
     {
         if (!CanEdit || _visibility is not { } lifetime) return;
+        _productionVoice?.RequestStop();
         var token = lifetime.Token;
         _saving = true;
         _canPersist = false;
@@ -228,7 +236,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         }
     }
 
-    private bool CanTest() => _speakerStop is null && _speechStop is null && !VoiceRunning &&
+    private bool CanTest() => _productionVoice?.Running != true && _speakerStop is null && _speechStop is null && !VoiceRunning &&
         (TestRunning || (CanEdit && _canPersist && AccessEnabled && !Muted && SelectedDevice is { Available: true }));
 
     [RelayCommand(CanExecute = nameof(CanTest), AllowConcurrentExecutions = true)]

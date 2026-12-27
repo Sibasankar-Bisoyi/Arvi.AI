@@ -197,8 +197,8 @@ public sealed partial class ChatViewModel
         }
     }
 
-    private async Task RunPersistentTurnAsync(ConversationItem row, Guid operation, string content,
-        string? model, CancellationToken token, ChatMessage? replacement = null)
+    private async Task<bool> RunPersistentTurnAsync(ConversationItem row, Guid operation, string content,
+        string? model, CancellationToken token, ChatMessage? replacement = null, Action<string>? voicePreview = null)
     {
         try
         {
@@ -216,6 +216,7 @@ public sealed partial class ChatViewModel
                     row.StreamingPreview = text;
                     row.PendingReply.Content = text;
                     row.PendingReply.Status = "Generating...";
+                    voicePreview?.Invoke(text);
                     UpdateOrbState();
                     if (ReferenceEquals(row, SelectedConversation)) OnPropertyChanged(nameof(StreamingPreview));
                 }, (handle, budget) =>
@@ -251,7 +252,7 @@ public sealed partial class ChatViewModel
                     if (ReferenceEquals(row, SelectedConversation)) OnPropertyChanged(nameof(HasMessages));
                 }, createConversation: row.IsDraft, replacement: replacement);
 
-            if (_disposed || !ReferenceEquals(row, SelectedConversation)) return;
+            if (_disposed || !ReferenceEquals(row, SelectedConversation)) return false;
             if (result.SavedReply is { } saved)
             {
                 if (replacement is not null) row.ReplaceReply(saved);
@@ -275,6 +276,7 @@ public sealed partial class ChatViewModel
                 SetError(row, error is LLMException llmError ? llmError.Message : "Arvi could not generate a response.");
                 ShowOrbError();
             }
+            return !result.Cancelled && !result.StorageFailed && result.Error is null && result.SavedReply is not null;
         }
         finally
         {

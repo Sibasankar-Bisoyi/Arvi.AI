@@ -35,7 +35,7 @@ public sealed class SpeechTextBuffer
             yield break;
         }
         // Hold open Markdown constructs until their line closes.
-        if (_fence != 0 || _line.ToString().IndexOfAny(['`', '~', '[', '*', '_', '<', ':', '/', '!']) >= 0) yield break;
+        if (_fence != 0 || _line.ToString().IndexOfAny(['`', '~', '[', '*', '_', '<', ':', '/']) >= 0) yield break;
         _pending.Append(_line);
         _line.Clear();
         foreach (var segment in Drain(false)) yield return segment;

@@ -34,6 +34,8 @@ public partial class ChatView : UserControl
 
         _viewModel = viewModel;
         _viewModel?.EnsureHistory();
+        if (_viewModel?.LoadVoiceAssistantCommand.CanExecute(null) == true)
+            _viewModel.LoadVoiceAssistantCommand.Execute(null);
         if (_viewModel is not null)
             _viewModel.PropertyChanged += ConversationChanged;
 

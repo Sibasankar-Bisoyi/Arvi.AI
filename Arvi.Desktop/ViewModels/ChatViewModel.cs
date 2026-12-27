@@ -55,7 +55,10 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
                          IConversationRepository? history = null, IMessageRepository? messages = null,
                          IUserSettingsRepository? preferencesStore = null, ChatPersistenceService? persistence = null, int pageSize = 50,
                          LLMHealthService? runtime = null, IInferenceScheduler? scheduler = null,
-                         InferencePreferences? inferencePreferences = null)
+                         InferencePreferences? inferencePreferences = null,
+                         Arvi.Application.Services.Voice.VoiceAssistantService? voiceAssistant = null,
+                         Arvi.Application.Services.Voice.VoiceAssistantPreferenceStore? voicePreferences = null,
+                         MicrophoneSettingsViewModel? microphoneSettings = null)
     {
         _store = store;
         _pageSize = Math.Clamp(pageSize, 1, 200);
@@ -72,6 +75,9 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         _runtime = runtime;
         _scheduler = scheduler;
         _inferencePreferences = inferencePreferences;
+        _voiceAssistant = voiceAssistant;
+        _voicePreferences = voicePreferences;
+        _microphoneSettings = microphoneSettings;
         _preferencesReady = inferencePreferences is null;
         _selectedModel = runtime?.DefaultModel;
         if (runtime is not null)
@@ -411,8 +417,10 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         }
     }
 
-    private async Task SendToConversationAsync(string content, IStreamingChatResponseService? streaming, string? model)
+    private async Task SendToConversationAsync(string content, IStreamingChatResponseService? streaming, string? model,
+        Action<string>? voicePreview = null, Action<bool>? voiceCompleted = null, CancellationToken voiceToken = default)
     {
+        voiceToken.ThrowIfCancellationRequested();
         var creatingForSend = SelectedConversation is null;
         ConversationItem row;
         try
@@ -421,7 +429,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         }
         catch (Exception error) { ReportStorageFailure(error); return; }
         if (_disposed) return;
-        using var generation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        using var generation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, voiceToken);
         var operation = Guid.NewGuid();
         var started = Stopwatch.GetTimestamp();
         row.PendingReply.Content = "";
@@ -437,7 +445,9 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
         {
             if (_persistence is not null)
             {
-                await RunPersistentTurnAsync(row, operation, content, model, generation.Token);
+                var turnCompleted = await RunPersistentTurnAsync(row, operation, content, model, generation.Token,
+                    voicePreview: voicePreview);
+                voiceCompleted?.Invoke(turnCompleted);
                 return;
             }
 
@@ -522,6 +532,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
     [RelayCommand(CanExecute = nameof(CanStop))]
     private void StopResponse()
     {
+        if (_voiceSubmitting) _voiceAssistant?.CancelInteraction();
         if (_activeConversation?.Generation is { } active)
         {
             if (active.IsCancellationRequested) return;
@@ -680,6 +691,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
 
     private void UpdateOrbState()
     {
+        if (!_disposed && ApplyVoiceOrb()) return;
         var row = _activeConversation ?? SelectedConversation;
         OrbState = _disposed ? AIOrbState.Idle :
             row?.Generation?.IsCancellationRequested == true ? AIOrbState.Stopping :
@@ -731,6 +743,7 @@ public sealed partial class ChatViewModel : BaseViewModel, IDisposable
             return;
 
         _disposed = true;
+        _voiceAssistant?.RequestStop();
         _settings.SettingsChanged -= SettingsChanged;
         if (_runtime is not null) _runtime.Changed -= RuntimeChanged;
         if (_inferencePreferences is not null) _inferencePreferences.DefaultChanged -= ApplySavedDefault;

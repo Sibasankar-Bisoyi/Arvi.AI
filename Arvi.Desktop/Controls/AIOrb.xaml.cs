@@ -12,14 +12,18 @@ public enum AIOrbState
     Speaking,
     Error,
     Generating,
-    Stopping
+    Stopping,
+    Disabled,
+    Waiting,
+    Verifying,
+    Transcribing
 }
 
 public partial class AIOrb : UserControl
 {
     public static readonly DependencyProperty StateProperty =
         DependencyProperty.Register(nameof(State), typeof(AIOrbState), typeof(AIOrb),
-                                    new PropertyMetadata(AIOrbState.Idle));
+                                    new PropertyMetadata(AIOrbState.Idle, (owner, _) => ((AIOrb)owner).UpdatePulse()));
 
     public AIOrbState State
     {
@@ -56,7 +60,8 @@ public partial class AIOrb : UserControl
 
     private void UpdatePulse()
     {
-        if (IsLoaded && IsVisible && IsEnabled && _window?.WindowState != WindowState.Minimized)
+        if (IsLoaded && IsVisible && IsEnabled && State != AIOrbState.Disabled &&
+            _window?.WindowState != WindowState.Minimized)
         {
             if (!_animating)
             {

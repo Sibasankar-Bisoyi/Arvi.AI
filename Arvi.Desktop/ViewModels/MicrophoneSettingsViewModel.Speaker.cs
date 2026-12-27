@@ -69,6 +69,7 @@ public sealed partial class MicrophoneSettingsViewModel
     private async Task SaveSpeakerPreferenceAsync()
     {
         if (_speakerSettings is null || _visibility is not { } lifetime || _speakerSaving || _speakerStop is not null) return;
+        _productionVoice?.RequestStop();
         var token = lifetime.Token;
         _speakerSaving = true;
         try
@@ -192,6 +193,7 @@ public sealed partial class MicrophoneSettingsViewModel
         if (_speaker is null || _speakerStop is not null || _visibility is not { } lifetime) return;
         if (MessageBox.Show("Delete the local protected voice profile?", "Delete voice profile",
             MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        _productionVoice?.RequestStop();
         var token = lifetime.Token;
         try
         {

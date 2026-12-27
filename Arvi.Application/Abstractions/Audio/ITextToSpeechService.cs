@@ -15,5 +15,6 @@ public interface ITextToSpeechService
 
 public interface IAudioPlaybackService
 {
+    Task<bool> CheckAsync(CancellationToken token) => Task.FromResult(!token.IsCancellationRequested);
     Task PlayAsync(SynthesizedAudio audio, float volume, CancellationToken token);
 }

@@ -5,8 +5,18 @@ namespace Arvi.Application.Services.Voice;
 
 public static class SpeechOutputSession
 {
+    public static Task<bool> RunAsync(ITextToSpeechService synthesis, IAudioPlaybackService playback,
+        IEnumerable<string> segments, float speed, float volume, Action<SynthesizedAudio> playing, CancellationToken token) =>
+        RunAsync(synthesis, playback, Enumerate(segments), speed, volume, playing, token);
+
+    private static async IAsyncEnumerable<string> Enumerate(IEnumerable<string> segments)
+    {
+        await Task.CompletedTask;
+        foreach (var segment in segments) yield return segment;
+    }
+
     public static async Task<bool> RunAsync(ITextToSpeechService synthesis, IAudioPlaybackService playback,
-        IEnumerable<string> segments, float speed, float volume, Action<SynthesizedAudio> playing, CancellationToken token)
+        IAsyncEnumerable<string> segments, float speed, float volume, Action<SynthesizedAudio> playing, CancellationToken token)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         var queue = Channel.CreateBounded<SynthesizedAudio>(new BoundedChannelOptions(1)
@@ -39,7 +49,7 @@ public static class SpeechOutputSession
         {
             try
             {
-                foreach (var segment in segments)
+                await foreach (var segment in segments.WithCancellation(stop.Token).ConfigureAwait(false))
                 {
                     if (!await queue.Writer.WaitToWriteAsync(stop.Token).ConfigureAwait(false)) break;
                     stop.Token.ThrowIfCancellationRequested();

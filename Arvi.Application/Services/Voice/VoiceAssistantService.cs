@@ -1,0 +1,273 @@
+using System.Runtime.CompilerServices;
+using System.Threading.Channels;
+using Arvi.Application.Abstractions.Audio;
+using Arvi.Application.Interfaces;
+using Arvi.Application.Models.Settings;
+using Arvi.Domain.Audio;
+
+namespace Arvi.Application.Services.Voice;
+
+public enum VoiceAssistantState { Disabled, Initializing, Waiting, Listening, Verifying, Transcribing, Generating, Speaking, Cooldown, Cancelling, Error }
+public sealed record VoiceAssistantStatus(Guid Interaction, VoiceAssistantState State, string Message, long Sequence = 0);
+
+public static class VoiceAssistantTransitions
+{
+    public static bool Allows(VoiceAssistantState from, VoiceAssistantState to) => from == to || (from, to) switch
+    {
+        (_, VoiceAssistantState.Cancelling) => true,
+        (VoiceAssistantState.Initializing, VoiceAssistantState.Waiting) => true,
+        (VoiceAssistantState.Waiting, VoiceAssistantState.Listening) => true,
+        (VoiceAssistantState.Listening, VoiceAssistantState.Waiting or VoiceAssistantState.Verifying or VoiceAssistantState.Transcribing) => true,
+        (VoiceAssistantState.Verifying, VoiceAssistantState.Transcribing or VoiceAssistantState.Cooldown) => true,
+        (VoiceAssistantState.Transcribing, VoiceAssistantState.Generating or VoiceAssistantState.Cooldown) => true,
+        (VoiceAssistantState.Generating, VoiceAssistantState.Speaking or VoiceAssistantState.Cooldown) => true,
+        (VoiceAssistantState.Speaking, VoiceAssistantState.Cooldown) => true,
+        _ => false
+    };
+}
+
+public sealed class VoiceAssistantService(VoiceDetectionSession detector, IVoiceDetectionModels models,
+    IMicrophoneCaptureService capture, IAudioDeviceService devices, MicrophonePreferenceStore microphone,
+    VoicePreferenceStore wake, IUserSettingsRepository settings, ISpeakerVerificationService speaker,
+    ISpeechToTextService transcription, SpeechOutputPreferenceStore outputSettings,
+    ITextToSpeechService synthesis, IAudioPlaybackService playback)
+{
+    private readonly object _gate = new();
+    private CancellationTokenSource? _session;
+    private CancellationTokenSource? _interaction;
+    public bool Running { get { lock (_gate) return _session is not null; } }
+
+    public void RequestStop() { lock (_gate) _session?.Cancel(); }
+    public void CancelInteraction() { lock (_gate) _interaction?.Cancel(); }
+
+    // The chat callback owns admission, conversation targeting and persistence.
+    // Its progress values are cumulative snapshots of the same assistant reply.
+    public async Task RunAsync(VoiceAssistantPreferences options, Func<CancellationToken, Task> validateChat,
+        Func<string, Action<string>, CancellationToken, Task<bool>> submit,
+        Action<VoiceAssistantStatus> status, CancellationToken token)
+    {
+        using var session = CancellationTokenSource.CreateLinkedTokenSource(token);
+        lock (_gate)
+        {
+            if (_session is not null) throw new InvalidOperationException("Voice assistant is already running.");
+            _session = session;
+        }
+        void DeviceChanged(object? _, EventArgs args)
+        {
+            lock (_gate)
+                if (ReferenceEquals(_session, session)) session.Cancel();
+        }
+        devices.DevicesChanged += DeviceChanged;
+        long sequence = 0;
+        void Publish(Guid id, VoiceAssistantState state, string message) =>
+            status(new(id, state, message, Interlocked.Increment(ref sequence)));
+
+        try
+        {
+            Publish(Guid.Empty, VoiceAssistantState.Initializing, "Checking local voice readiness.");
+            if (!options.Enabled || options.CooldownMs is < 300 or > 5000)
+                throw new VoiceUnavailableException("Enable voice mode with a valid cooldown first.");
+            var mic = await microphone.LoadAsync(session.Token);
+            if (!mic.Enabled || mic.Muted) throw new VoiceUnavailableException("Authorize and unmute the microphone in Settings.");
+            if (capture.Status.State is AudioCaptureState.Starting or AudioCaptureState.Capturing or AudioCaptureState.Stopping)
+                throw new VoiceUnavailableException("Stop the microphone test first.");
+            var available = await devices.ListAsync(session.Token);
+            if (!available.Any(item => item.Available && (mic.EndpointId is null ? item.IsDefault : item.Id == mic.EndpointId)))
+                throw new VoiceUnavailableException("The configured microphone is unavailable.");
+
+            var preferences = await wake.LoadAsync(session.Token);
+            var voiceModels = await Task.Run(() => models.Check(session.Token), session.Token);
+            if (!voiceModels.WakeReady || !voiceModels.VadReady) throw new VoiceUnavailableException(voiceModels.Message);
+            if (!await transcription.CheckAsync(session.Token)) throw new VoiceUnavailableException("The local transcription model is unavailable.");
+            var speakerPreference = await settings.GetAsync("audio.speaker-verification.enabled", session.Token);
+            if (speakerPreference is not (null or "true" or "false"))
+                throw new VoiceUnavailableException("Speaker verification preferences are invalid. Save them again in Settings.");
+            var verify = speakerPreference == "true";
+            if (verify && (!await speaker.CheckModelAsync(session.Token) || !await speaker.HasProfileAsync(session.Token)))
+                throw new VoiceUnavailableException("Speaker verification requires a compatible local model and voice profile.");
+
+            var output = await outputSettings.LoadAsync(session.Token);
+            if (options.SpokenResponses && (!output.Enabled || !await synthesis.CheckAsync(session.Token) ||
+                !await playback.CheckAsync(session.Token)))
+                throw new VoiceUnavailableException("Enable speech output and check the local voice model and default speakers.");
+            try { await validateChat(session.Token); }
+            catch (Exception) when (!session.IsCancellationRequested)
+            { throw new VoiceUnavailableException("Local Ollama or the selected chat model is unavailable."); }
+            await capture.ConfigureAsync(mic, session.Token);
+
+            while (!session.IsCancellationRequested)
+            {
+                using var interaction = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
+                lock (_gate) _interaction = interaction;
+                var current = interaction.Token;
+                var id = Guid.NewGuid();
+                var phase = VoiceAssistantState.Initializing;
+                var transition = new object();
+                void Report(VoiceAssistantState state, string message)
+                {
+                    lock (transition)
+                    {
+                        if (current.IsCancellationRequested && state != VoiceAssistantState.Cancelling) return;
+                        if (!VoiceAssistantTransitions.Allows(phase, state)) return;
+                        phase = state;
+                        Publish(id, state, message);
+                    }
+                }
+                try
+                {
+                    var sample = await ListenAsync(preferences, verify, Report, current);
+                    current.ThrowIfCancellationRequested();
+                    var warning = await RespondAsync(sample, verify, options, output, submit, Report, current);
+                    Report(VoiceAssistantState.Cooldown, warning ?? "Waiting for audio to clear.");
+                    // Keep failures visible for a short period before the next listening status.
+                    await Task.Delay(warning is null ? options.CooldownMs : Math.Max(options.CooldownMs, 2000), current);
+                }
+                catch (OperationCanceledException) when (current.IsCancellationRequested)
+                {
+                    Report(VoiceAssistantState.Cancelling, "Voice interaction cancelled.");
+                    if (!session.IsCancellationRequested)
+                        await Task.Delay(options.CooldownMs, session.Token);
+                }
+                finally { lock (_gate) _interaction = null; }
+            }
+            session.Token.ThrowIfCancellationRequested();
+        }
+        catch (Exception) when (session.IsCancellationRequested)
+        {
+            Publish(Guid.Empty, VoiceAssistantState.Disabled, "Voice listening stopped. Start explicitly to resume.");
+        }
+        catch (VoiceUnavailableException error)
+        {
+            Publish(Guid.Empty, VoiceAssistantState.Error, error.Message);
+        }
+        catch (Exception) when (!session.IsCancellationRequested)
+        {
+            Publish(Guid.Empty, VoiceAssistantState.Error, "Voice mode stopped. Check microphone, models and local Ollama before restarting.");
+        }
+        finally
+        {
+            devices.DevicesChanged -= DeviceChanged;
+            lock (_gate) _session = null;
+        }
+    }
+
+    private async Task<SpeechSegment> ListenAsync(VoiceDetectionPreferences preferences, bool verify,
+        Action<VoiceAssistantState, string> report, CancellationToken token)
+    {
+        using var listening = CancellationTokenSource.CreateLinkedTokenSource(token);
+        SpeechSegment? sample = null;
+        string? failure = null;
+        await detector.RunAsync(preferences with { Enabled = true }, update =>
+        {
+            if (listening.IsCancellationRequested) return;
+            switch (update.State)
+            {
+                case VoiceDetectionState.WaitingForWakeWord:
+                    report(VoiceAssistantState.Waiting, verify ? "Listening for Hey Arvi. Speaker filtering on." :
+                        "Listening for Hey Arvi. Nearby speakers can activate voice mode.");
+                    break;
+                case VoiceDetectionState.WaitingForSpeech:
+                case VoiceDetectionState.CollectingSpeech:
+                    report(VoiceAssistantState.Listening, update.Message);
+                    break;
+                case VoiceDetectionState.TimedOut:
+                    report(VoiceAssistantState.Waiting, update.Message);
+                    break;
+                case VoiceDetectionState.Faulted:
+                    failure = update.Message;
+                    break;
+            }
+        }, segment =>
+        {
+            sample = segment;
+            listening.Cancel();
+        }, listening.Token);
+        // Detection owns and stops capture before returning. The processing stages never consume microphone frames.
+        token.ThrowIfCancellationRequested();
+        return sample ?? throw new VoiceUnavailableException(failure ?? "Voice capture ended unexpectedly.");
+    }
+
+    private async Task<string?> RespondAsync(SpeechSegment sample, bool verify, VoiceAssistantPreferences options,
+        SpeechOutputPreferences output, Func<string, Action<string>, CancellationToken, Task<bool>> submit,
+        Action<VoiceAssistantState, string> report, CancellationToken token)
+    {
+        if (verify)
+        {
+            report(VoiceAssistantState.Verifying, "Comparing the speaker with the protected profile.");
+            var result = await speaker.VerifyAsync(sample, token);
+            token.ThrowIfCancellationRequested();
+            if (result.Decision != SpeakerDecision.Matched) return $"Speaker check: {result.Decision}. No command sent.";
+        }
+        report(VoiceAssistantState.Transcribing, "Transcribing speech locally.");
+        var command = (await transcription.TranscribeAsync(sample, token)).Text.Trim();
+        token.ThrowIfCancellationRequested();
+        if (command.Length is 0 or > ChatResponseService.MaxPromptChars) return "No valid transcript to send.";
+
+        report(VoiceAssistantState.Generating, "Waiting for the local response.");
+        if (!options.SpokenResponses)
+            return await submit(command, static _ => { }, token) ? null : "Chat is busy or the response could not be completed.";
+
+        using var speaking = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var chunks = Channel.CreateBounded<string>(new BoundedChannelOptions(32)
+        {
+            SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait
+        });
+        var offset = 0;
+        var transcriptClosed = 0;
+        var omitted = false;
+        var speechFailed = false;
+        var audio = SpeakAsync();
+        var chatFinished = false;
+        try
+        {
+            chatFinished = await submit(command, snapshot =>
+            {
+                if (Volatile.Read(ref transcriptClosed) != 0 || speaking.IsCancellationRequested ||
+                    omitted || snapshot.Length <= offset) return;
+                if (snapshot.Length > SpeechTextBuffer.InputLimit || !chunks.Writer.TryWrite(snapshot[offset..]))
+                {
+                    omitted = true;
+                    speaking.Cancel();
+                    return;
+                }
+                offset = snapshot.Length;
+            }, token);
+        }
+        finally
+        {
+            Volatile.Write(ref transcriptClosed, 1);
+            chunks.Writer.TryComplete();
+            if (!chatFinished) speaking.Cancel();
+            await audio;
+        }
+        token.ThrowIfCancellationRequested();
+        if (!chatFinished) return "Chat is busy or the response was interrupted. Playback stopped.";
+        if (omitted) return "Speech stopped because the response exceeded its queue. The text response is preserved.";
+        return speechFailed ? "Speech output failed. The text response is preserved." : null;
+
+        async Task SpeakAsync()
+        {
+            try
+            {
+                await SpeechOutputSession.RunAsync(synthesis, playback, Segments(speaking.Token), output.Speed,
+                    output.Volume, _ => report(VoiceAssistantState.Speaking, "Speaking. Microphone off."), speaking.Token);
+            }
+            catch (OperationCanceledException) when (speaking.IsCancellationRequested) { }
+            catch (Exception)
+            {
+                speechFailed = true;
+                speaking.Cancel();
+            }
+        }
+
+        async IAsyncEnumerable<string> Segments([EnumeratorCancellation] CancellationToken stop)
+        {
+            var buffer = new SpeechTextBuffer();
+            await foreach (var chunk in chunks.Reader.ReadAllAsync(stop))
+                foreach (var segment in buffer.Append(chunk, false, stop)) yield return segment;
+            foreach (var segment in buffer.Append("", true, stop)) yield return segment;
+        }
+    }
+
+    private sealed class VoiceUnavailableException(string message) : Exception(message);
+}

@@ -9,6 +9,17 @@ public sealed class NAudioSpeechPlayback : IAudioPlaybackService
 {
     private int _busy;
 
+    public Task<bool> CheckAsync(CancellationToken token) => Task.Run(() =>
+    {
+        try
+        {
+            using var devices = new MMDeviceEnumerator();
+            using var endpoint = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            return endpoint.State == DeviceState.Active;
+        }
+        catch (System.Runtime.InteropServices.COMException) { return false; }
+    }, token);
+
     public async Task PlayAsync(SynthesizedAudio audio, float volume, CancellationToken token)
     {
         if (audio.SampleRate != 24000 || audio.Samples.Length is 0 or > 1440000 || volume is not (>= 0 and <= 1))

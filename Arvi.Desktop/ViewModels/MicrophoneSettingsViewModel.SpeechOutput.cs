@@ -73,6 +73,7 @@ public sealed partial class MicrophoneSettingsViewModel
     private async Task SaveSpeechOutputAsync()
     {
         if (_speechStore is null || _visibility is not { } lifetime || !CanConfigureSpeech) return;
+        _productionVoice?.RequestStop();
         var token = lifetime.Token;
         try
         {
@@ -84,7 +85,8 @@ public sealed partial class MicrophoneSettingsViewModel
     }
 
     private bool CanTestVoice() => CanConfigureSpeech && _speechReady && SpeechEnabled && !TestRunning &&
-        !VoiceRunning && _speakerStop is null && !string.IsNullOrWhiteSpace(SpeechText) && _playback is not null;
+        !VoiceRunning && _productionVoice?.Running != true && _speakerStop is null &&
+        !string.IsNullOrWhiteSpace(SpeechText) && _playback is not null;
 
     [RelayCommand(CanExecute = nameof(CanTestVoice))]
     private async Task TestVoiceAsync()

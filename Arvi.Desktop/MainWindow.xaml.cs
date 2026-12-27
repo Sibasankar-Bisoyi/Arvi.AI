@@ -3,17 +3,26 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using Arvi.Application.Services.Voice;
 using Arvi.Desktop.ViewModels;
 
 namespace Arvi.Desktop;
 
 public partial class MainWindow : Window
 {
-    public MainWindow(MainViewModel viewModel)
+    public MainWindow(MainViewModel viewModel, VoiceAssistantService? voiceAssistant = null)
     {
         InitializeComponent();
         DataContext = viewModel;
-        StateChanged += (_, _) => UpdateChromeInsets();
+        StateChanged += (_, _) =>
+        {
+            UpdateChromeInsets();
+            if (WindowState == WindowState.Minimized) voiceAssistant?.RequestStop();
+        };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) voiceAssistant?.RequestStop();
+        };
         SizeChanged += (_, _) => UpdateChromeInsets();
         LocationChanged += (_, _) => UpdateChromeInsets();
         DpiChanged += (_, _) => UpdateChromeInsets();
