@@ -1,4 +1,5 @@
 using Arvi.AI.Voice;
+using System.Buffers.Binary;
 using Arvi.AI;
 using Arvi.AI.Ollama;
 using Arvi.Application.Abstractions.AI;
@@ -53,12 +54,45 @@ public sealed class VoiceModelIntegrationTests
         }
         Assert.IsTrue(spoke, "Silero must detect speech in the fixture.");
         Assert.IsTrue(found, "The actual keyword model must detect Hey Arvi in the fixture.");
+        Assert.IsTrue(wake.InferenceCount > 0, "Only completed native Decode calls should move the inference count.");
         vad.Reset();
         for (var index = 0; index < 30; index++)
             Assert.IsFalse(vad.Accept(new(sequence++, new byte[640], false), default));
     }
 
     public TestContext TestContext { get; set; } = null!;
+
+    [TestMethod, TestCategory("LiveVoiceModels")]
+    public void KeywordSurvivesTheMeasuredMicrophonesAudioConversions()
+    {
+        var path = Environment.GetEnvironmentVariable("ARVI_VOICE_FIXTURES");
+        if (path is null) Assert.Inconclusive("Set ARVI_VOICE_FIXTURES to the local voice model and fixture directory.");
+        var models = new SherpaVoiceDetectionModels(new Paths(Path.GetFullPath(path!)));
+        var frames = ReadFixture(Path.Combine(path!, "phrase.wav")).ToArray();
+        foreach (var format in new[] { new AudioFormat(48000, 2, 32, AudioEncoding.Float), new(16000, 1, 32, AudioEncoding.Float) })
+        {
+            using var wake = models.OpenWakeWord(WakeSensitivity.Medium, default);
+            var converter = new AudioFormatConverter(format);
+            var native = new byte[format.SampleRate / 50 * format.BlockAlign];
+            var repeat = format.SampleRate / 16000 * format.Channels;
+            var hit = false;
+            long sequence = 0;
+            void Detect(byte[] pcm) => hit |= wake.Accept(new(sequence++, pcm, false), default);
+
+            foreach (var frame in frames)
+            {
+                for (var sample = 0; sample < 320; sample++)
+                {
+                    var value = BinaryPrimitives.ReadInt16LittleEndian(frame.Pcm.Span[(sample * 2)..]) / 32768f;
+                    for (var copy = 0; copy < repeat; copy++)
+                        BinaryPrimitives.WriteSingleLittleEndian(native.AsSpan((sample * repeat + copy) * sizeof(float)), value);
+                }
+                converter.Convert(native.AsSpan(0, native.Length / 2), Detect);
+                converter.Convert(native.AsSpan(native.Length / 2), Detect);
+            }
+            Assert.IsTrue(hit, $"Native keyword detection failed after conversion from {format}.");
+        }
+    }
 
     [TestMethod, TestCategory("LiveVoiceModels")]
     public async Task RealModelsProduceABoundedCommandSegmentAndReportFixtureResults()

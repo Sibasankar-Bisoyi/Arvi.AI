@@ -14,10 +14,12 @@ public partial class ChatView : UserControl
 {
     private ChatViewModel? _viewModel;
     private INotifyCollectionChanged? _messages;
+    private readonly DispatcherTimer _voiceMeter = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
 
     public ChatView()
     {
         InitializeComponent();
+        _voiceMeter.Tick += (_, _) => _viewModel?.RefreshVoiceDiagnostics();
         Loaded += (_, _) => Observe(DataContext as ChatViewModel);
         Unloaded += (_, _) => Observe(null);
         DataContextChanged += (_, e) =>
@@ -40,6 +42,19 @@ public partial class ChatView : UserControl
             _viewModel.PropertyChanged += ConversationChanged;
 
         ObserveMessages();
+        UpdateVoiceMeter();
+    }
+
+    private void VoiceDiagnosticsVisibilityChanged(object sender, RoutedEventArgs e) => UpdateVoiceMeter();
+
+    private void UpdateVoiceMeter()
+    {
+        if (_viewModel is not null && VoiceDiagnostics.IsExpanded)
+        {
+            _viewModel.RefreshVoiceDiagnostics();
+            _voiceMeter.Start();
+        }
+        else _voiceMeter.Stop();
     }
 
     private void ConversationChanged(object? sender, PropertyChangedEventArgs e)

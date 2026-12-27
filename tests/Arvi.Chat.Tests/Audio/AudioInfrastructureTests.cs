@@ -147,10 +147,21 @@ public sealed class AudioInfrastructureTests
         Array.Clear(native);
         Assert.IsTrue(await reader.MoveNextAsync());
         Assert.AreEqual(0x40, reader.Current.Pcm.Span[0]);
+        var metrics = service.Status.Metrics!;
+        Assert.AreEqual(AudioFormat.Speech, metrics.NativeFormat);
+        Assert.AreEqual(1L, metrics.DataCallbacks);
+        Assert.AreEqual(640L, metrics.InputBytes);
+        Assert.AreEqual(1L, metrics.ProducedFrames);
+        Assert.AreEqual(1L, metrics.ConsumedFrames);
+        Assert.AreEqual(0L, metrics.SilentFrames);
+        Assert.AreEqual(0.501953125, metrics.SessionRms, 1e-9);
         await service.StopAsync();
+        Assert.AreEqual(metrics.SessionPeak, service.Status.Metrics!.SessionPeak);
+        Assert.AreEqual(0d, service.Status.Peak);
         await service.StartAsync();
         Assert.IsFalse(await reader.MoveNextAsync());
         Assert.AreEqual(0, service.Status.BufferedFrames);
+        Assert.AreEqual(0L, service.Status.Metrics!.InputBytes);
     }
 
     [TestMethod]

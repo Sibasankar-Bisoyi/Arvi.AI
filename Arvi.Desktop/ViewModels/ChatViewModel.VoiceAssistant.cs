@@ -23,7 +23,16 @@ public sealed partial class ChatViewModel
     [ObservableProperty] private bool _voiceModeEnabled;
     [ObservableProperty] private bool _voiceSpokenResponses;
     [ObservableProperty] private string _voiceAssistantStatus = "Voice off. Start listening explicitly to use Hey Arvi.";
+    [ObservableProperty] private string? _voiceDiagnosticsText;
+    [ObservableProperty] private double _voiceInputLevel;
 
+    internal void RefreshVoiceDiagnostics()
+    {
+        if (_voiceAssistant is null || _disposed) return;
+        var (microphone, capture, pipeline) = _voiceAssistant.Diagnostics;
+        VoiceInputLevel = capture.Peak;
+        VoiceDiagnosticsText = VoiceDiagnosticsDisplay.Format(capture, pipeline, microphone, _voiceState.ToString());
+    }
     partial void OnVoiceModeEnabledChanged(bool value)
     {
         if (!value) _voiceAssistant?.RequestStop();

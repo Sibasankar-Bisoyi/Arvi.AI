@@ -122,6 +122,62 @@ public sealed class VoiceDetectionTests
     }
 
     [TestMethod]
+    public async Task DirectSpeechUsesVadWithoutOpeningWakeAndStopsAfterOneSegment()
+    {
+        var capture = new Capture();
+        var models = new Models { Available = false };
+        var session = new VoiceDetectionSession(capture, models);
+        var diagnostics = new VoicePipelineDiagnostics();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var segments = new List<SpeechSegment>();
+        var work = session.RunDirectAsync(new(), status =>
+        {
+            if (status.State == VoiceDetectionState.WaitingForSpeech) ready.TrySetResult();
+        }, segments.Add, stop.Token, diagnostics);
+        await ready.Task.WaitAsync(stop.Token);
+        for (var i = 0; i < 13; i++) capture.Frames.Writer.TryWrite(Frame(2));
+        for (var i = 0; i < 40; i++) capture.Frames.Writer.TryWrite(Frame());
+        await work.WaitAsync(stop.Token);
+        Assert.HasCount(1, segments);
+        Assert.AreEqual(SpeechEndReason.Silence, segments[0].Reason);
+        Assert.AreEqual(1, capture.Stops);
+        Assert.AreEqual(1, models.Disposals);
+        var snapshot = diagnostics.Snapshot;
+        Assert.AreEqual(53L, snapshot.ProcessedFrames);
+        Assert.AreEqual(0L, snapshot.WakeFrames);
+        Assert.AreEqual(1L, snapshot.SpeechStarts);
+        Assert.AreEqual(1L, snapshot.SpeechEnds);
+        Assert.AreEqual(0L, snapshot.ChatSubmissions);
+    }
+
+    [TestMethod]
+    public async Task DirectSpeechWithNoFramesTimesOutAndReleasesCapture()
+    {
+        var capture = new Capture();
+        var session = new VoiceDetectionSession(capture, new Models());
+        var statuses = new List<VoiceDetectionState>();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await session.RunDirectAsync(new(InitialSpeechMs: 1000), status => statuses.Add(status.State),
+            _ => Assert.Fail("No audio was supplied."), stop.Token);
+        Assert.AreEqual(VoiceDetectionState.TimedOut, statuses[^1]);
+        Assert.AreEqual(AudioCaptureState.Stopped, capture.Status.State);
+    }
+
+    [TestMethod]
+    public async Task WakeSessionReportsAStalledCaptureAndClosesIt()
+    {
+        var capture = new Capture();
+        var session = new VoiceDetectionSession(capture, new Models());
+        VoiceDetectionStatus? last = null;
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await session.RunAsync(new(Enabled: true), status => last = status, null, stop.Token);
+        Assert.AreEqual(VoiceDetectionState.Faulted, last?.State);
+        Assert.AreEqual("No new microphone frames reached voice detection.", last?.Message);
+        Assert.AreEqual(AudioCaptureState.Stopped, capture.Status.State);
+    }
+
+    [TestMethod]
     public async Task OneHundredExplicitSessionsReleaseBothModelsAndCapture()
     {
         var capture = new Capture();

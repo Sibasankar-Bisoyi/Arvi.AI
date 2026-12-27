@@ -7,8 +7,23 @@ namespace Arvi.Application.Services.Voice;
 
 public sealed class SpeakerVerificationService(ISpeakerEmbeddingExtractor model, IVoiceProfileStore profiles) : ISpeakerVerificationService
 {
+    public const string EnabledSettingKey = "audio.speaker-verification.enabled";
     public const int EnrollmentSamples = 5;
     public const double TestThreshold = 0.65;
+
+    public static async Task<(bool Verify, string? Error)> LoadPolicyAsync(
+        Arvi.Application.Interfaces.IUserSettingsRepository settings, ISpeakerVerificationService speaker,
+        CancellationToken token)
+    {
+        var enabled = await settings.GetAsync(EnabledSettingKey, token).ConfigureAwait(false);
+        if (enabled is not (null or "true" or "false"))
+            return (false, "Speaker verification preferences are invalid. Save them again in Settings.");
+        if (enabled != "true") return (false, null);
+        if (!await speaker.CheckModelAsync(token).ConfigureAwait(false) ||
+            !await speaker.HasProfileAsync(token).ConfigureAwait(false))
+            return (true, "Speaker verification requires a compatible local model and voice profile.");
+        return (true, null);
+    }
     private int _busy;
 
     public Task<bool> CheckModelAsync(CancellationToken token) => model.CheckAsync(token);

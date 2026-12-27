@@ -148,6 +148,7 @@ public sealed class SherpaVoiceDetectionModels(IApplicationPaths paths) : IVoice
         private readonly KeywordSpotter _spotter;
         private readonly OnlineStream _stream;
         private readonly float[] _samples = new float[320];
+        public long InferenceCount { get; private set; }
 
         public WakeDetector(KeywordSpotter spotter)
         {
@@ -166,6 +167,7 @@ public sealed class SherpaVoiceDetectionModels(IApplicationPaths paths) : IVoice
             {
                 token.ThrowIfCancellationRequested();
                 _spotter.Decode(_stream);
+                InferenceCount++;
                 if (_spotter.GetResult(_stream).Keyword != Label) continue;
                 Reset();
                 return true;

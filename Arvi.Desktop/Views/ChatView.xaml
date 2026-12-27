@@ -111,6 +111,17 @@
                         </StackPanel>
                     </Expander>
                     <TextBlock Text="{Binding VoiceAssistantStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    <Expander x:Name="VoiceDiagnostics" Header="Voice diagnostics" Margin="0,4,0,0"
+                              Expanded="VoiceDiagnosticsVisibilityChanged" Collapsed="VoiceDiagnosticsVisibilityChanged">
+                        <StackPanel>
+                            <ProgressBar Minimum="0" Maximum="1" Value="{Binding VoiceInputLevel, Mode=OneWay}"
+                                         Height="8" Margin="0,4" AutomationProperties.Name="Current microphone peak"/>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="180">
+                                <TextBlock Text="{Binding VoiceDiagnosticsText}" TextWrapping="Wrap"
+                                           Style="{StaticResource SecondaryTextStyle}"/>
+                            </ScrollViewer>
+                        </StackPanel>
+                    </Expander>
                     </StackPanel>
                 </DockPanel>
             </Border>

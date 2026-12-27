@@ -88,6 +88,9 @@
                        Style="{StaticResource SecondaryTextStyle}"/>
             <Button Content="{Binding TestLabel}" Style="{StaticResource ChatButtonStyle}" Margin="0,12,0,8"
                     Command="{Binding ToggleTestCommand}"/>
+            <Expander Header="Voice diagnostics" Margin="0,4,0,0">
+                <TextBlock Text="{Binding VoiceDiagnosticsText}" TextWrapping="Wrap" Style="{StaticResource SecondaryTextStyle}"/>
+            </Expander>
             <TextBlock Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap"
                        Text="Microphone test audio is processed on this device and kept only in memory."/>
             <Separator Margin="0,16,0,12"/>
@@ -108,7 +111,10 @@
             <TextBlock Text="{Binding LastSpeech}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap"/>
             <TextBlock Text="Speech Recognition" Margin="0,12,0,4"/>
             <TextBlock Text="Sherpa-ONNX / Whisper tiny.en INT8 / English" TextWrapping="Wrap"/>
-            <Button Content="Test speech recognition" Command="{Binding TestSpeechRecognitionCommand}" HorizontalAlignment="Left"/>
+            <WrapPanel>
+                <Button Content="Test speech recognition" Command="{Binding TestSpeechRecognitionCommand}" Margin="0,0,8,4"/>
+                <Button Content="Test speech recognition directly" Command="{Binding TestSpeechRecognitionDirectlyCommand}" Margin="0,0,0,4"/>
+            </WrapPanel>
             <Button Content="Stop speech recognition" Command="{Binding StopVoiceCommand}" HorizontalAlignment="Left"/>
             <TextBlock Text="{Binding TranscriptionStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
             <TextBlock Text="{Binding RecognizedText}" TextWrapping="Wrap"/>

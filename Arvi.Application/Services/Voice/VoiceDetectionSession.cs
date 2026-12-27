@@ -9,20 +9,37 @@ namespace Arvi.Application.Services.Voice;
 // Explicit tests use the existing capture service. Callbacks run on the worker and must return promptly.
 public sealed class VoiceDetectionSession(IMicrophoneCaptureService capture, IVoiceDetectionModels models, ILogger<VoiceDetectionSession>? logger = null)
 {
+    private static readonly TimeSpan FrameTimeout = TimeSpan.FromSeconds(3);
     private int _running;
 
     public Task RunAsync(VoiceDetectionPreferences preferences, Action<VoiceDetectionStatus> status,
-        Action<SpeechSegment>? completed, CancellationToken token, TimeProvider? time = null)
+        Action<SpeechSegment>? completed, CancellationToken token, TimeProvider? time = null,
+        VoicePipelineDiagnostics? diagnostics = null) => Start(preferences, status, completed, token,
+            time ?? TimeProvider.System, diagnostics, requireWake: true);
+
+    public Task RunDirectAsync(VoiceDetectionPreferences preferences, Action<VoiceDetectionStatus> status,
+        Action<SpeechSegment> completed, CancellationToken token, VoicePipelineDiagnostics? diagnostics = null) =>
+        Start(preferences with
+        {
+            Enabled = true,
+            InitialSpeechMs = Math.Min(preferences.InitialSpeechMs, 5000),
+            MaximumSpeechMs = Math.Min(preferences.MaximumSpeechMs, 10000)
+        }, status, completed, token, TimeProvider.System, diagnostics, requireWake: false);
+
+    private Task Start(VoiceDetectionPreferences preferences, Action<VoiceDetectionStatus> status,
+        Action<SpeechSegment>? completed, CancellationToken token, TimeProvider time,
+        VoicePipelineDiagnostics? diagnostics, bool requireWake)
     {
         if (!preferences.IsValid || !preferences.Enabled)
             throw new ArgumentException("Enable voice detection and provide valid settings.", nameof(preferences));
         if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
             throw new InvalidOperationException("A voice detection test is already running.");
-        return Task.Run(() => RunCoreAsync(preferences, status, completed, time ?? TimeProvider.System, token));
+        return Task.Run(() => RunCoreAsync(preferences, status, completed, time, token, diagnostics, requireWake));
     }
 
     private async Task RunCoreAsync(VoiceDetectionPreferences preferences, Action<VoiceDetectionStatus> status,
-        Action<SpeechSegment>? completed, TimeProvider time, CancellationToken token)
+        Action<SpeechSegment>? completed, TimeProvider time, CancellationToken token,
+        VoicePipelineDiagnostics? diagnostics, bool requireWake)
     {
         var ownsCapture = false;
         try
@@ -31,13 +48,17 @@ public sealed class VoiceDetectionSession(IMicrophoneCaptureService capture, IVo
             token.ThrowIfCancellationRequested();
             if (capture.Status.State is AudioCaptureState.Starting or AudioCaptureState.Capturing or AudioCaptureState.Stopping)
                 throw new InvalidOperationException("Stop the microphone test first.");
-            var availability = models.Check(token);
-            if (!availability.WakeReady || !availability.VadReady)
+            if (requireWake)
             {
-                status(new(VoiceDetectionState.Faulted, availability.Message));
-                return;
+                var availability = models.Check(token);
+                if (!availability.WakeReady || !availability.VadReady)
+                {
+                    status(new(VoiceDetectionState.Faulted, availability.Message));
+                    return;
+                }
             }
-            using var wake = models.OpenWakeWord(preferences.Sensitivity, token);
+            using var wake = requireWake ? models.OpenWakeWord(preferences.Sensitivity, token) : null;
+            if (wake is not null) diagnostics?.OpenWake(preferences.Sensitivity);
             using var vad = models.OpenVad(preferences.VadThreshold, token);
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
             ownsCapture = true;
@@ -53,18 +74,20 @@ public sealed class VoiceDetectionSession(IMicrophoneCaptureService capture, IVo
             var wakeTail = new Queue<AudioFrame>(10);
             await using var frames = capture.ReadFramesAsync(lifetime.Token).GetAsyncEnumerator();
             Task<bool>? pending = null;
-            var listening = false;
+            var listening = !requireWake;
             var collecting = false;
-            var started = 0L;
+            var started = listening ? time.GetTimestamp() : 0L;
             long? cooldown = null;
-            status(new(VoiceDetectionState.WaitingForWakeWord, "Say Hey Arvi."));
+            status(listening ? new(VoiceDetectionState.WaitingForSpeech, "Speak now, then pause.") :
+                new(VoiceDetectionState.WaitingForWakeWord, "Say Hey Arvi."));
 
             void ResetCommand()
             {
                 segmenter.Reset();
                 wakeTail.Clear();
                 vad.Reset();
-                wake.Reset();
+                wake?.Reset();
+                if (collecting) diagnostics?.EndSpeech();
                 listening = false;
                 collecting = false;
                 cooldown = time.GetTimestamp();
@@ -87,21 +110,35 @@ public sealed class VoiceDetectionSession(IMicrophoneCaptureService capture, IVo
                     var remaining = listening
                         ? TimeSpan.FromMilliseconds(collecting ? preferences.MaximumSpeechMs : preferences.InitialSpeechMs)
                             - time.GetElapsedTime(started)
-                        : Timeout.InfiniteTimeSpan;
+                        : FrameTimeout;
 
                     if (listening && remaining <= TimeSpan.Zero)
                     {
                         if (collecting && segmenter.Complete(SpeechEndReason.MaximumDuration) is { } limited)
                             Deliver(limited);
-                        else status(new(VoiceDetectionState.TimedOut, "No speech detected before the timeout. Say Hey Arvi to try again."));
+                        else status(new(VoiceDetectionState.TimedOut, requireWake
+                            ? "No speech detected before the timeout. Say Hey Arvi to try again."
+                            : "No speech detected before the timeout."));
                         ResetCommand();
+                        if (!requireWake) return;
                         continue;
                     }
 
                     pending ??= frames.MoveNextAsync().AsTask();
                     bool next;
                     try { next = await pending.WaitAsync(remaining, time, token).ConfigureAwait(false); }
-                    catch (TimeoutException) { continue; }
+                    catch (TimeoutException) when (listening) { continue; }
+                    catch (TimeoutException)
+                    {
+                        var captureStatus = capture.Status;
+                        var message = captureStatus.Error ?? (captureStatus.Metrics is { } audio
+                            ? audio.InputBytes == 0
+                                ? "WASAPI supplied no microphone audio. Check the selected input in Windows Sound settings."
+                                : "Microphone bytes arrived, but no new PCM frames reached voice detection."
+                            : "No new microphone frames reached voice detection.");
+                        status(new(VoiceDetectionState.Faulted, message));
+                        return;
+                    }
                     pending = null;
                     if (token.IsCancellationRequested)
                     {
@@ -114,19 +151,24 @@ public sealed class VoiceDetectionSession(IMicrophoneCaptureService capture, IVo
                         return;
                     }
                     var frame = frames.Current;
+                    diagnostics?.ProcessFrame();
                     if (frame.Discontinuity)
                     {
-                        wake.Reset();
                         wakeTail.Clear();
                         if (listening)
                         {
                             ResetCommand();
+                            if (!requireWake)
+                            {
+                                status(new(VoiceDetectionState.Faulted, "Microphone audio was interrupted. Start a new speech test."));
+                                return;
+                            }
                             status(new(VoiceDetectionState.WaitingForWakeWord, "Audio was interrupted. Say Hey Arvi to try again."));
                             continue;
                         }
                     }
 
-                    if (!listening)
+                    if (!listening && wake is not null)
                     {
                         if (cooldown is { } since)
                         {
@@ -136,7 +178,10 @@ public sealed class VoiceDetectionSession(IMicrophoneCaptureService capture, IVo
                         }
                         if (wakeTail.Count == 10) wakeTail.Dequeue();
                         wakeTail.Enqueue(frame);
-                        if (!wake.Accept(frame, token)) continue;
+                        var previousInferences = wake.InferenceCount;
+                        var detected = wake.Accept(frame, token);
+                        diagnostics?.ProcessWakeFrame(wake.InferenceCount - previousInferences, detected);
+                        if (!detected) continue;
                         listening = true;
                         started = time.GetTimestamp();
                         status(new(VoiceDetectionState.WaitingForSpeech, "Hey Arvi detected. Listening for speech."));
@@ -151,10 +196,12 @@ public sealed class VoiceDetectionSession(IMicrophoneCaptureService capture, IVo
                     {
                         Deliver(result);
                         ResetCommand();
+                        if (!requireWake) return;
                     }
                     else if (!collecting && segmenter.HasSpeech)
                     {
                         collecting = true;
+                        diagnostics?.StartSpeech();
                         started = time.GetTimestamp();
                         status(new(VoiceDetectionState.CollectingSpeech, "Speech detected."));
                     }
@@ -173,6 +220,7 @@ public sealed class VoiceDetectionSession(IMicrophoneCaptureService capture, IVo
                 }
                 segmenter.Reset();
                 wakeTail.Clear();
+                if (collecting) diagnostics?.EndSpeech();
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -184,6 +232,7 @@ public sealed class VoiceDetectionSession(IMicrophoneCaptureService capture, IVo
         }
         finally
         {
+            diagnostics?.CloseWake();
             try { if (ownsCapture) await capture.StopAsync().ConfigureAwait(false); }
             finally { Volatile.Write(ref _running, 0); }
         }

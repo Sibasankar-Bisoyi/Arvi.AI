@@ -12,6 +12,7 @@ namespace Arvi.Windows.Audio;
 internal interface IAudioInput : IDisposable
 {
     string EndpointId { get; }
+    string? EndpointName => null;
     AudioFormat Format { get; }
     event Action<byte[], int>? Data;
     event Action<Exception?>? Ended;
@@ -120,6 +121,7 @@ public sealed class NAudioDeviceService : IAudioDeviceService, IDisposable
         private readonly MMDevice _device;
         private readonly WasapiCapture _capture;
         public string EndpointId { get; }
+        public string EndpointName { get; }
         public AudioFormat Format { get; }
         public event Action<byte[], int>? Data;
         public event Action<Exception?>? Ended;
@@ -128,6 +130,7 @@ public sealed class NAudioDeviceService : IAudioDeviceService, IDisposable
         {
             _device = device;
             EndpointId = device.ID;
+            EndpointName = device.FriendlyName;
             _capture = new WasapiCapture(device, true, 20);
             try
             {

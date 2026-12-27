@@ -5,6 +5,7 @@ namespace Arvi.Application.Abstractions.Audio;
 
 public interface IWakeWordDetector : IDisposable
 {
+    long InferenceCount => 0;
     bool Accept(AudioFrame frame, CancellationToken token);
     void Reset();
 }

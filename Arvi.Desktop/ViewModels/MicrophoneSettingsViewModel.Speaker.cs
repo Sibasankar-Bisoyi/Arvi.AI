@@ -10,7 +10,7 @@ namespace Arvi.Desktop.ViewModels;
 
 public sealed partial class MicrophoneSettingsViewModel
 {
-    private const string SpeakerEnabledKey = "audio.speaker-verification.enabled";
+    private const string SpeakerEnabledKey = SpeakerVerificationService.EnabledSettingKey;
     private readonly ISpeakerVerificationService? _speaker;
     private readonly IUserSettingsRepository? _speakerSettings;
     private CancellationTokenSource? _speakerStop;
@@ -72,8 +72,10 @@ public sealed partial class MicrophoneSettingsViewModel
         _productionVoice?.RequestStop();
         var token = lifetime.Token;
         _speakerSaving = true;
+        UpdateAvailability();
         try
         {
+            await StopVoiceAsync();
             await _speakerSettings.UpsertAsync(new Dictionary<string, string>
             {
                 [SpeakerEnabledKey] = SpeakerEnabled ? "true" : "false"
@@ -82,7 +84,7 @@ public sealed partial class MicrophoneSettingsViewModel
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception) { if (!token.IsCancellationRequested) SpeakerStatus = "Speaker preference could not be saved."; }
-        finally { _speakerSaving = false; }
+        finally { _speakerSaving = false; UpdateAvailability(); }
     }
 
     private bool CanCaptureSpeaker() => _speaker is not null && _speakerReady && SpeakerEnabled &&

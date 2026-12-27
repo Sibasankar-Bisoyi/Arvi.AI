@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Arvi.Application.Abstractions.Audio;
@@ -37,12 +38,7 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
         {
             var status = Volatile.Read(ref _status);
             var session = Volatile.Read(ref _session);
-            return session is null ? status : status with
-            {
-                DroppedFrames = session.Dropped + session.Output.Dropped,
-                BufferedFrames = session.Output.Count,
-                Peak = status.State == AudioCaptureState.Capturing ? Volatile.Read(ref session.Peak) : 0
-            };
+            return session is null ? status : session.Snapshot(status);
         }
     }
 
@@ -94,12 +90,12 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
             if (!session.Work.IsCompleted) SetState(AudioCaptureState.Stopping);
             CancelCapture(session, reason);
             await session.Work.ConfigureAwait(false);
-            var dropped = session.Dropped + session.Output.Dropped;
+            var final = session.Snapshot(new(IdleState));
+            Volatile.Write(ref _status, final);
             Volatile.Write(ref _session, null);
             session.Retire();
-            SetIdle(dropped);
         }
-        else SetIdle(Status.DroppedFrames);
+        else SetIdle();
     }
 
     private void CancelCapture(Session session, string reason)
@@ -118,6 +114,7 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
             token.ThrowIfCancellationRequested();
             using var input = _open(session.RequestedId);
             Volatile.Write(ref session.EndpointId, input.EndpointId);
+            session.SetFormat(input.EndpointName, input.Format);
             var converter = new AudioFormatConverter(input.Format);
             input.Data += session.Enqueue;
             input.Ended += session.End;
@@ -143,10 +140,7 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
                     converter.Convert(packet.Bytes, frame =>
                     {
                         if (token.IsCancellationRequested) return;
-                        var peak = 0;
-                        for (var offset = 0; offset < frame.Length; offset += 2)
-                            peak = Math.Max(peak, Math.Abs((int)BinaryPrimitives.ReadInt16LittleEndian(frame.AsSpan(offset))));
-                        Volatile.Write(ref session.Peak, peak / 32768d);
+                        session.Measure(frame);
                         session.Output.Write(frame, discontinuity);
                         discontinuity = false;
                     });
@@ -171,14 +165,14 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
             while (session.Raw.Reader.TryRead(out _)) { }
             if (session.DeviceLost)
                 SetState(AudioCaptureState.DeviceUnavailable, "The selected microphone changed or disconnected. Start a new test when it is available.");
-            else if (token.IsCancellationRequested && Status.State != AudioCaptureState.Stopping)
+            else if (token.IsCancellationRequested && Volatile.Read(ref _status).State != AudioCaptureState.Stopping)
                 SetIdle();
             else if (failure is not null)
                 ReportFailure(failure);
             session.Output.Clear();
             _logger?.LogInformation(193,
                 "Microphone capture {CaptureSession} stopped and audio channels completed. State {State}, origin {Origin}, failure code {FailureCode}",
-                session.Id, (int)Status.State, session.DeviceLost ? "DeviceChanged" :
+                session.Id, (int)Volatile.Read(ref _status).State, session.DeviceLost ? "DeviceChanged" :
                     session.ParentToken.IsCancellationRequested ? "ParentCancellation" :
                     token.IsCancellationRequested ? "CaptureCancellation" : "CaptureEnded", failure?.HResult);
             session.Started.TrySetResult();
@@ -202,9 +196,10 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
     private void SetState(AudioCaptureState state, string? error = null) =>
         Volatile.Write(ref _status, new(state, error));
 
-    private void SetIdle(long dropped = 0) => Volatile.Write(ref _status, new(
-        !_preferences.Enabled ? AudioCaptureState.Disabled : _preferences.Muted ? AudioCaptureState.Muted : AudioCaptureState.Stopped,
-        DroppedFrames: dropped));
+    private AudioCaptureState IdleState => !_preferences.Enabled ? AudioCaptureState.Disabled :
+        _preferences.Muted ? AudioCaptureState.Muted : AudioCaptureState.Stopped;
+
+    private void SetIdle() => Volatile.Write(ref _status, Volatile.Read(ref _status) with { State = IdleState, Error = null });
 
     public async IAsyncEnumerable<AudioFrame> ReadFramesAsync([EnumeratorCancellation] CancellationToken token = default)
     {
@@ -239,7 +234,9 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
                     }
                     yield break;
                 }
-                yield return frames.Current;
+                var frame = frames.Current;
+                session.CountConsumed(frame.Discontinuity);
+                yield return frame;
             }
         }
         finally { session.ReleaseReader(); }
@@ -361,16 +358,83 @@ public sealed class MicrophoneCaptureService : IMicrophoneCaptureService, IAsync
                 if (!_readerActive) Cancel.Dispose();
             }
         }
-        public double Peak;
+        private readonly object _metricsGate = new();
+        private string? _endpointName;
+        private AudioFormat? _nativeFormat;
+        private long _callbacks, _inputBytes, _produced, _consumed, _silentFrames, _discontinuities;
+        private long _lastFrame;
+        private double _peak, _rms, _sessionPeak, _sumMeanSquares;
         private long _sequence;
         private long _dropped;
-        public long Dropped => Interlocked.Read(ref _dropped);
         public readonly BoundedAudioBuffer Output = new(50);
         public Channel<(long Sequence, byte[] Bytes)> Raw { get; }
 
+        public void SetFormat(string? name, AudioFormat format)
+        {
+            lock (_metricsGate)
+            {
+                _endpointName = name;
+                _nativeFormat = format;
+            }
+        }
+
+        public void Measure(ReadOnlySpan<byte> frame)
+        {
+            var peak = 0;
+            var squares = 0L;
+            for (var offset = 0; offset < frame.Length; offset += 2)
+            {
+                var sample = (int)BinaryPrimitives.ReadInt16LittleEndian(frame[offset..]);
+                peak = Math.Max(peak, Math.Abs(sample));
+                squares += sample * sample;
+            }
+            var meanSquare = squares / (frame.Length / 2d * 32768d * 32768d);
+            lock (_metricsGate)
+            {
+                _peak = peak / 32768d;
+                _rms = Math.Sqrt(meanSquare);
+                _sessionPeak = Math.Max(_sessionPeak, _peak);
+                _sumMeanSquares += meanSquare;
+                _produced++;
+                _lastFrame = Stopwatch.GetTimestamp();
+                if (_rms < 0.001) _silentFrames++;
+            }
+        }
+
+        public void CountConsumed(bool discontinuity)
+        {
+            Interlocked.Increment(ref _consumed);
+            if (discontinuity) Interlocked.Increment(ref _discontinuities);
+        }
+
+        public AudioCaptureStatus Snapshot(AudioCaptureStatus status)
+        {
+            lock (_metricsGate)
+            {
+                var droppedPackets = Interlocked.Read(ref _dropped);
+                var droppedFrames = Output.Dropped;
+                var liveLevel = status.State == AudioCaptureState.Capturing && _produced != 0 &&
+                    Stopwatch.GetElapsedTime(_lastFrame) < TimeSpan.FromMilliseconds(250);
+                return status with
+                {
+                    Peak = liveLevel ? _peak : 0,
+                    BufferedFrames = Output.Count,
+                    DroppedFrames = droppedPackets + droppedFrames,
+                    Metrics = new(Volatile.Read(ref EndpointId) ?? RequestedId, _endpointName, _nativeFormat,
+                        Interlocked.Read(ref _callbacks), Interlocked.Read(ref _inputBytes), _produced,
+                        Interlocked.Read(ref _consumed), Raw.Reader.Count, droppedPackets, droppedFrames,
+                        Interlocked.Read(ref _discontinuities), liveLevel ? _rms : 0,
+                        _produced == 0 ? 0 : Math.Sqrt(_sumMeanSquares / _produced), _sessionPeak, _silentFrames)
+                };
+            }
+        }
+
         public void Enqueue(byte[] buffer, int count)
         {
-            if (Token.IsCancellationRequested || count <= 0) return;
+            if (Token.IsCancellationRequested) return;
+            Interlocked.Increment(ref _callbacks);
+            if (count <= 0) return;
+            Interlocked.Add(ref _inputBytes, count);
             var sequence = _sequence++;
             if (count > 256 * 1024 || count > buffer.Length)
             {

@@ -40,6 +40,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
     [ObservableProperty] private string? _notice;
     [ObservableProperty] private long _droppedFrames;
     [ObservableProperty] private int _bufferedFrames;
+    [ObservableProperty] private string? _voiceDiagnosticsText;
 
     public MicrophoneSettingsViewModel(IAudioDeviceService devices, IMicrophoneCaptureService capture, MicrophonePreferenceStore store,
         IVoiceDetectionModels? voiceModels = null, VoiceDetectionSession? voiceSession = null,
@@ -131,6 +132,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         lifetime.Dispose();
         _meter.Stop();
         await StopVoiceAsync();
+        RecognizedText = null;
         await StopSpeechOutputAsync();
         await StopSpeakerAsync();
         if (_productionVoice?.Running != true) await _capture.StopAsync();
@@ -250,6 +252,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
             if (TestRunning) await _capture.StopAsync();
             else
             {
+                _voiceDiagnostics = null;
                 _meter.Start();
                 await _capture.StartAsync(token);
                 if (!token.IsCancellationRequested && _capture.Status.State == AudioCaptureState.Capturing)
@@ -280,6 +283,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
     private void UpdateCaptureStatus()
     {
         var status = _capture.Status;
+        VoiceDiagnosticsText = VoiceDiagnosticsDisplay.Format(status, _voiceDiagnostics?.Snapshot, SelectedDevice?.Name);
         InputLevel = status.Peak;
         DroppedFrames = status.DroppedFrames;
         BufferedFrames = status.BufferedFrames;
@@ -307,6 +311,7 @@ public sealed partial class MicrophoneSettingsViewModel : BaseViewModel
         OnPropertyChanged(nameof(VoiceRunning));
         StartVoiceCommand.NotifyCanExecuteChanged();
         TestSpeechRecognitionCommand.NotifyCanExecuteChanged();
+        TestSpeechRecognitionDirectlyCommand.NotifyCanExecuteChanged();
         StopVoiceCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanConfigureSpeech));
         TestVoiceCommand.NotifyCanExecuteChanged();

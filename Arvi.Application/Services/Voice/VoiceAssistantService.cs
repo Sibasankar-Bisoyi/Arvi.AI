@@ -38,7 +38,20 @@ public sealed class VoiceAssistantService(VoiceDetectionSession detector, IVoice
     private CancellationTokenSource? _session;
     private CancellationTokenSource? _interaction;
     private Guid _sessionId;
+    private VoicePipelineDiagnostics _diagnostics = new();
+    private string? _microphoneName;
+    private AudioCaptureStatus _lastCapture = new(AudioCaptureState.Stopped);
+    private bool _listeningStarted;
     public bool Running { get { lock (_gate) return _session is not null; } }
+    public (string? Microphone, AudioCaptureStatus Capture, VoicePipelineSnapshot Pipeline) Diagnostics
+    {
+        get
+        {
+            lock (_gate)
+                return (_microphoneName, _session is not null && _listeningStarted ? capture.Status : _lastCapture,
+                    _diagnostics.Snapshot);
+        }
+    }
 
     public void RequestStop(string origin = "ExplicitStop")
     {
@@ -74,11 +87,16 @@ public sealed class VoiceAssistantService(VoiceDetectionSession detector, IVoice
             if (_session is not null) throw new InvalidOperationException("Voice assistant is already running.");
             _session = session;
             _sessionId = sessionId;
+            _diagnostics = new();
+            _microphoneName = null;
+            _listeningStarted = false;
+            _lastCapture = new(AudioCaptureState.Stopped);
         }
         long sequence = 0;
         logger?.LogInformation(181, "Voice session {VoiceSession} created", sessionId);
         void Publish(Guid id, VoiceAssistantState state, string message)
         {
+            if (state == VoiceAssistantState.Error) _diagnostics.SetError(message);
             var revision = Interlocked.Increment(ref sequence);
             logger?.LogInformation(182, "Voice session {VoiceSession} interaction {Interaction} sequence {Sequence} entered {State}",
                 sessionId, id, revision, (int)state);
@@ -103,12 +121,8 @@ public sealed class VoiceAssistantService(VoiceDetectionSession detector, IVoice
                 throw new VoiceUnavailableException("Wake-word or VAD files are unavailable. Use Check local voice models in Microphone Settings.");
             if (!await transcription.CheckAsync(session.Token))
                 throw new VoiceUnavailableException("Whisper tiny.en INT8 is unavailable. Use Check local voice models in Microphone Settings.");
-            var speakerPreference = await settings.GetAsync("audio.speaker-verification.enabled", session.Token);
-            if (speakerPreference is not (null or "true" or "false"))
-                throw new VoiceUnavailableException("Speaker verification preferences are invalid. Save them again in Settings.");
-            var verify = speakerPreference == "true";
-            if (verify && (!await speaker.CheckModelAsync(session.Token) || !await speaker.HasProfileAsync(session.Token)))
-                throw new VoiceUnavailableException("Speaker verification requires a compatible local model and voice profile.");
+            var (verify, speakerError) = await SpeakerVerificationService.LoadPolicyAsync(settings, speaker, session.Token);
+            if (speakerError is not null) throw new VoiceUnavailableException(speakerError);
 
             var output = await outputSettings.LoadAsync(session.Token);
             if (options.SpokenResponses && (!output.Enabled || !await synthesis.CheckAsync(session.Token) ||
@@ -144,9 +158,11 @@ public sealed class VoiceAssistantService(VoiceDetectionSession detector, IVoice
                 }
                 try
                 {
+                    lock (_gate) _listeningStarted = true;
                     var sample = await ListenAsync(preferences, verify, sessionId, id, Report, current);
                     current.ThrowIfCancellationRequested();
                     var warning = await RespondAsync(sample, verify, options, output, submit, Report, current);
+                    if (warning is not null) _diagnostics.SetError(warning);
                     Report(VoiceAssistantState.Cooldown, warning ?? "Waiting for audio to clear.");
                     // Keep failures visible for a short period before the next listening status.
                     await Task.Delay(warning is null ? options.CooldownMs : Math.Max(options.CooldownMs, 2000), current);
@@ -181,7 +197,11 @@ public sealed class VoiceAssistantService(VoiceDetectionSession detector, IVoice
         }
         finally
         {
-            lock (_gate) _session = null;
+            lock (_gate)
+            {
+                if (_listeningStarted) _lastCapture = capture.Status;
+                _session = null;
+            }
         }
     }
 
@@ -189,11 +209,14 @@ public sealed class VoiceAssistantService(VoiceDetectionSession detector, IVoice
     {
         var inventory = await devices.ListAsync(token);
         token.ThrowIfCancellationRequested();
+        var selected = inventory.FirstOrDefault(item => preferences.EndpointId is null
+            ? item.IsDefault : item.Id == preferences.EndpointId);
+        lock (_gate) _microphoneName = selected?.Name ?? (preferences.EndpointId is null
+            ? "Windows default microphone" : "Saved microphone");
         if (!inventory.Any(item => item.Available))
             throw new VoiceUnavailableException("No active capture devices. Connect or enable a microphone in Windows, then start again.");
-        return inventory.FirstOrDefault(item => item.Available &&
-            (preferences.EndpointId is null ? item.IsDefault : item.Id == preferences.EndpointId))
-            ?? throw new VoiceUnavailableException(preferences.EndpointId is null
+        return selected is { Available: true } ? selected :
+            throw new VoiceUnavailableException(preferences.EndpointId is null
                 ? "Windows has no active default recording device. Set one in Windows or explicitly select a microphone in Arvi Settings."
                 : "The selected microphone is unavailable. Reconnect it or explicitly select another microphone in Settings.");
     }
@@ -230,7 +253,7 @@ public sealed class VoiceAssistantService(VoiceDetectionSession detector, IVoice
             logger?.LogInformation(186, "Voice session {VoiceSession} interaction {Interaction} stopping capture for {Origin}",
                 sessionId, id, "SpeechHandoff");
             listening.Cancel();
-        }, listening.Token);
+        }, listening.Token, diagnostics: _diagnostics);
         // Detection owns and stops capture before returning. The processing stages never consume microphone frames.
         token.ThrowIfCancellationRequested();
         return sample ?? throw new VoiceUnavailableException(failure ?? "Voice capture ended unexpectedly.");
@@ -248,11 +271,13 @@ public sealed class VoiceAssistantService(VoiceDetectionSession detector, IVoice
             if (result.Decision != SpeakerDecision.Matched) return $"Speaker check: {result.Decision}. No command sent.";
         }
         report(VoiceAssistantState.Transcribing, "Transcribing speech locally.");
+        _diagnostics.RequestStt();
         var command = (await transcription.TranscribeAsync(sample, token)).Text.Trim();
         token.ThrowIfCancellationRequested();
         if (command.Length is 0 or > ChatResponseService.MaxPromptChars) return "No valid transcript to send.";
 
         report(VoiceAssistantState.Generating, "Waiting for the local response.");
+        _diagnostics.SubmitChat();
         if (!options.SpokenResponses)
             return await submit(command, static _ => { }, token) ? null : "Chat is busy or the response could not be completed.";
 

@@ -13,4 +13,9 @@ public readonly record struct AudioFormat(int SampleRate, int Channels, int Bits
 // Each payload belongs to the recipient. Sequence gaps and Discontinuity indicate lost audio.
 public sealed record AudioFrame(long Sequence, ReadOnlyMemory<byte> Pcm, bool Discontinuity);
 public sealed record AudioCaptureStatus(AudioCaptureState State, string? Error = null, double Peak = 0,
-    long DroppedFrames = 0, int BufferedFrames = 0);
+    long DroppedFrames = 0, int BufferedFrames = 0, AudioCaptureMetrics? Metrics = null);
+
+public sealed record AudioCaptureMetrics(string? EndpointId, string? EndpointName, AudioFormat? NativeFormat,
+    long DataCallbacks, long InputBytes, long ProducedFrames, long ConsumedFrames, int QueuedPackets,
+    long DroppedPackets, long DroppedPcmFrames, long Discontinuities,
+    double FrameRms, double SessionRms, double SessionPeak, long SilentFrames);
